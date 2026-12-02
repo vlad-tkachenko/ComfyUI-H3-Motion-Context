@@ -24,11 +24,18 @@ Everything lands in output_folder, or output/h3_chain_movie/<chain
 folder>/ when that is empty. A stopped run resumes decoding where it
 stopped. A clip that changed, or the clip after it (whose head was
 decoded with a lead-in from it), is decoded again.
+
+The panel (web/h3_chain_movie.js) queues this node alone with its
+Recreate movie button, and plays the joined movie with the same player
+Chain Upscale has, join markers included. Its routes are registered by
+register_movie_routes.
 """
 
 import logging
 import os
 import shutil
+
+import folder_paths
 
 from . import upscale_plan as plan
 from .refine_blend import pixel_frames, steps_for_frames
@@ -41,7 +48,15 @@ from .upscale_pass import (
     _chain_record,
     _encode_from,
     _frames_dir,
+    _movie_path,
     join_movie,
+)
+from .video_out import (
+    PREVIEW_SUBDIR,
+    grab_frame,
+    gpu_encoders,
+    make_preview,
+    preview_name,
 )
 
 _LOG = logging.getLogger("h3_motion_context")
@@ -49,6 +64,17 @@ _LOG = logging.getLogger("h3_motion_context")
 PREFIX = "h3_motion_context: chain movie"
 ROOT = "h3_chain_movie"
 SUFFIX = "_movie"
+EVENT = "h3mc.movie"
+
+
+def _report(unique_id, stage):
+    _LOG.info("%s: %s", PREFIX, stage)
+    try:
+        from server import PromptServer
+        PromptServer.instance.send_sync(EVENT, {
+            "node": str(unique_id), "stage": stage})
+    except Exception:
+        pass
 
 
 def _holds_upscale(root):
@@ -85,6 +111,100 @@ def _drop_changed_frames(root, latents):
         for affected in (index, index + 1):
             if affected <= len(latents):
                 shutil.rmtree(_frames_dir(root, affected), ignore_errors=True)
+
+
+def _check_root(root):
+    """Refuse a folder that already holds an upscale's frames."""
+    if _holds_upscale(root):
+        raise ValueError(
+            "%s: %s already holds an H3 Chain Upscale. Pick another "
+            "output_folder; the unscaled movie must not share the "
+            "upscale's frames." % (PREFIX, root))
+
+
+def _movie_file(chain_folder, output_folder=""):
+    """(movie folder, movie file) for a chain, or an error when the movie
+    has not been made yet."""
+    _, root = _chain_paths(chain_folder, output_folder, ROOT)
+    path = _movie_path(root, suffix=SUFFIX)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(
+            "%s: no movie yet in %s. Press Recreate movie." % (PREFIX, root))
+    return root, path
+
+
+def _size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def _movie_joins(found, n, made):
+    """Frames in the joined movie where each join lands, for the player's
+    markers. None when the record has no join to place, or the clips have
+    changed since the movie was made."""
+    if n < 2 or not made:
+        return None
+    stamps = [plan.stamp(found[k]) for k in range(1, n + 1)]
+    if made.get("clips") != stamps:
+        return None
+    try:
+        counts = [pixel_frames(plan.latent_video_shape(found[k])[0])
+                  for k in range(1, n + 1)]
+        spans = plan.picture_spans(counts, int(made.get("overlap") or 0),
+                                   int(made.get("geiru_drop_last") or 0))
+    except (OSError, ValueError):
+        return None
+    joins, at = [], 0
+    for first, end in spans[:-1]:
+        at += end - first
+        joins.append(at)
+    return joins
+
+
+def movie_status(chain_folder, output_folder=""):
+    """What the Chain Movie panel shows: the chain, and the movie on disk."""
+    low, root = _chain_paths(chain_folder, output_folder, ROOT)
+    _check_root(root)
+    kind, found = plan.chain_kind(low)
+    n = plan.chain_length(found)
+    pin, pin_problem = plan.chain_pin(kind, found, n)
+    drop, drop_problem = plan.chain_drop(found, n)
+    out_rel = os.path.relpath(root, folder_paths.get_output_directory()
+                              ).replace(os.sep, "/")
+    path = _movie_path(root, suffix=SUFFIX)
+    stamp = plan.stamp(path)
+    made = plan.read_json(os.path.join(root, "chain.json")).get("movie") or {}
+    movie = None
+    if stamp:
+        movie = {"subfolder": out_rel, "filename": os.path.basename(path),
+                 "v": stamp, "size": _size(path),
+                 "codec": made.get("codec"),
+                 "encoder": made.get("encoder"),
+                 "joins": _movie_joins(found, n, made)}
+    return {"clips": n, "kind": kind, "pin": pin, "geiru_drop": drop,
+            "pin_error": pin_problem or drop_problem, "output": out_rel,
+            "movie": movie, "fps": plan.FPS, "gpu": gpu_encoders()}
+
+
+def movie_preview(chain_folder, output_folder="", gpu=False):
+    """A browser-friendly H.264 copy of the movie, for the player when the
+    browser cannot show the real file (H.265, ProRes). Kept in ComfyUI's
+    temp folder, made once per version of the file."""
+    _, path = _movie_file(chain_folder, output_folder)
+    folder = os.path.join(folder_paths.get_temp_directory(), PREVIEW_SUBDIR)
+    os.makedirs(folder, exist_ok=True)
+    name = preview_name(path)
+    make_preview(path, os.path.join(folder, name), bool(gpu))
+    return {"filename": name, "subfolder": PREVIEW_SUBDIR, "type": "temp"}
+
+
+def movie_frame(chain_folder, output_folder, frame):
+    """One frame of the movie as PNG bytes, for dragging out of the
+    player."""
+    return grab_frame(_movie_file(chain_folder, output_folder)[1],
+                      int(frame))
 
 
 class MiniMaxH3ChainMovie:
@@ -161,6 +281,7 @@ class MiniMaxH3ChainMovie:
                                "instead of the chain's. Cut or padded to "
                                "fit."}),
             },
+            "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
     RETURN_TYPES = ("STRING", "VIDEO")
@@ -184,7 +305,8 @@ class MiniMaxH3ChainMovie:
 
     def run(self, vae, chain_folder, output_folder, pin_length,
             geiru_drop_last, sound, codec, crf, encoder_speed, audio_kbps,
-            keep_frames, gpu_encode, audio_vae=None, soundtrack=None):
+            keep_frames, gpu_encode, audio_vae=None, soundtrack=None,
+            unique_id=None):
         from comfy_api.input_impl import VideoFromFile
 
         low, root = _chain_paths(chain_folder, output_folder, ROOT)
@@ -200,11 +322,7 @@ class MiniMaxH3ChainMovie:
             raise FileNotFoundError(
                 "%s: no clips in %s. A chain folder holds "
                 "*_00001.safetensors and on." % (PREFIX, low))
-        if _holds_upscale(root):
-            raise ValueError(
-                "%s: %s already holds an H3 Chain Upscale. Pick another "
-                "output_folder; the unscaled movie must not share the "
-                "upscale's frames." % (PREFIX, root))
+        _check_root(root)
 
         # the pin and the Geiru drop recorded in the chain win; the node's
         # settings are the fallback for chains saved without them
@@ -271,10 +389,75 @@ class MiniMaxH3ChainMovie:
             root, record_path, latents, frame_counts, join_overlap, vae,
             audio_vae, sound, soundtrack, codec, encode, int(crf),
             encoder_speed, audio_kbps, keep_frames, bool(gpu_encode),
-            lambda stage: _LOG.info("%s: %s", PREFIX, stage),
+            lambda stage: _report(unique_id, stage),
             drop=join_drop, suffix=SUFFIX)
+        _report(unique_id, "done")
         return {"ui": {"text": [movie]},
                 "result": (movie, VideoFromFile(movie))}
+
+
+def register_movie_routes():
+    """The Chain Movie panel's routes: POST status and preview, GET
+    frame."""
+    try:
+        from aiohttp import web
+        from server import PromptServer
+    except ImportError:
+        return
+    server = getattr(PromptServer, "instance", None)
+    if server is None or getattr(register_movie_routes, "_done", False):
+        return
+
+    import asyncio
+
+    from .csrf_guard import require_same_origin
+
+    async def _off_loop(work, *args):
+        # file reads and preview copies run beside ComfyUI's server, so the
+        # page never stalls on them
+        return await asyncio.get_running_loop().run_in_executor(
+            None, work, *args)
+
+    def _folders(data):
+        folder = data.get("chain_folder") or "h3_context"
+        output = data.get("output_folder") or ""
+        return folder, output if isinstance(output, str) else ""
+
+    @server.routes.post("/h3_motion_context/movie_status")
+    @require_same_origin
+    async def _status_route(request):
+        data = await request.json()
+        folder, output = _folders(data)
+        try:
+            return web.json_response(
+                await _off_loop(movie_status, folder, output))
+        except (OSError, ValueError) as error:
+            return web.json_response({"error": str(error)}, status=400)
+
+    @server.routes.post("/h3_motion_context/movie_preview")
+    @require_same_origin
+    async def _preview_route(request):
+        data = await request.json()
+        folder, output = _folders(data)
+        try:
+            return web.json_response(await _off_loop(
+                movie_preview, folder, output, bool(data.get("gpu"))))
+        except (OSError, ValueError, ImportError) as error:
+            return web.json_response({"error": str(error)}, status=400)
+
+    @server.routes.get("/h3_motion_context/movie_frame")
+    async def _frame_route(request):
+        # read only, like /view: the frame dragged out of the player
+        q = request.rel_url.query
+        try:
+            body = await _off_loop(
+                movie_frame, q.get("chain_folder") or "h3_context",
+                q.get("output_folder") or "", int(q.get("frame") or 0))
+        except (OSError, ValueError, ImportError) as error:
+            return web.json_response({"error": str(error)}, status=400)
+        return web.Response(body=body, content_type="image/png")
+
+    register_movie_routes._done = True
 
 
 NODE_CLASS_MAPPINGS = {

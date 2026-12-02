@@ -854,6 +854,22 @@ than the chain, and do not point it at a Chain Upscale folder: the upscale
 keeps its own frames and clip videos there, and the node refuses rather
 than mixing them.
 
+### The panel
+
+When a Chain Movie node is on the canvas it shows a panel in place of
+its widgets, the same way Chain Upscale does:
+
+- **Chain:** pick the chain to join. Where the movie goes is shown beside
+  it.
+- **Recreate movie:** queues this node alone, so joining never re-runs the
+  low-res chain or any other output node. An unchanged chain reuses the
+  movie it already has; a clip that changed is decoded again.
+- **Player:** the joined movie, with a marker at every join on the seek
+  bar, frame stepping, join looping, slow motion, full view and frame
+  drag. H.265 and ProRes files get a browser copy for the player, like the
+  Chain Upscale panel.
+- **Settings:** the node's own movie settings, in one list.
+
 ## H3 Disk Decode
 
 Decodes any H3 video+audio latent to PNG frames on disk, then builds an
@@ -1172,7 +1188,7 @@ Open an issue.
 | `sparse_hold.py` | H3 Sparse Hold (experimental): runs the join dense under ComfyUI's sparse attention. |
 | `badge_node.py`, `web/h3_badge.js` | H3 Motion Context Badge: the pack's badge, on the canvas. |
 | `upscale_pass.py` | H3 Chain Upscale (experimental): upscale, refine, join fade, decode and movie, one clip per run. Also H3 Chain Prompt, which hands it each clip's recorded prompt. |
-| `chain_movie.py` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. |
+| `chain_movie.py`, `web/h3_chain_movie.js` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. Its panel has a Recreate movie button and a player with join markers. |
 | `upscale_plan.py` | Chain folders, clip state, recorded labels, and the joined movie's picture and sound cuts. No torch. |
 | `chain_upscale.py` | The refine: tiles sized from a token budget, stepped together, with the head held. |
 | `chain_noise.py` | Noise laid on the chain timeline, so clips share it across the overlap. |

@@ -60,6 +60,7 @@ from .upscale_pass import (
 from .chain_movie import (
     NODE_CLASS_MAPPINGS as _MOVIE_CLASSES,
     NODE_DISPLAY_NAME_MAPPINGS as _MOVIE_NAMES,
+    register_movie_routes,
 )
 from .disk_upscale import (
     NODE_CLASS_MAPPINGS as _DISK_CLASSES,
@@ -94,6 +95,7 @@ NODE_CLASS_MAPPINGS.update(_BADGE_CLASSES)
 NODE_DISPLAY_NAME_MAPPINGS.update(_BADGE_NAMES)
 register_chain_routes()
 register_upscale_routes()
+register_movie_routes()
 
 logging.getLogger("h3_motion_context").info(
     "h3_motion_context: nodes registered. ComfyUI is not modified; the "

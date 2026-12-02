@@ -386,6 +386,13 @@ def chain_movie_test(outdir):
     print("chain movie: low-res clips joined, %d frames, no upscaling"
           % total)
 
+    status = cm.movie_status("h3_context")
+    assert status["clips"] == 3, status
+    assert status["movie"]["filename"] == "h3_context_movie.mp4", status
+    assert status["movie"]["joins"] == [102, 204], status["movie"]
+    assert status["pin"] is None and status["geiru_drop"] is None, status
+    print("chain movie: status names the movie and places its joins")
+
     # the same run again reuses the movie
     CALLS.clear()
     out = node.run(**base)
@@ -398,6 +405,8 @@ def chain_movie_test(outdir):
     a_steps = int(round(pixel_frames(37) * 5 / 3.0))
     save(clip2, {"video": T(np.full((1, 24, 37, 4, 6), 9, np.float32)),
                  "audio": T(np.full((1, 32, 2, a_steps), 9, np.float32))})
+    assert cm.movie_status("h3_context")["movie"]["joins"] is None, \
+        "a changed clip must drop the old joins"
     CALLS.clear()
     node.run(**base)
     decodes = kinds("decode")
