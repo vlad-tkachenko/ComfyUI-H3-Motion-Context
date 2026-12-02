@@ -284,12 +284,7 @@ class MiniMaxH3ChainMovie:
             "hidden": {"unique_id": "UNIQUE_ID"},
         }
 
-    RETURN_TYPES = ("STRING", "VIDEO")
-    RETURN_NAMES = ("video_path", "video")
-    OUTPUT_TOOLTIPS = (
-        "The joined movie, at the chain's own resolution.",
-        "The same movie, for nodes that take VIDEO.",
-    )
+    RETURN_TYPES = ()
     FUNCTION = "run"
     OUTPUT_NODE = True
     CATEGORY = "latent/minimax"
@@ -307,8 +302,6 @@ class MiniMaxH3ChainMovie:
             geiru_drop_last, sound, codec, crf, encoder_speed, audio_kbps,
             keep_frames, gpu_encode, audio_vae=None, soundtrack=None,
             unique_id=None):
-        from comfy_api.input_impl import VideoFromFile
-
         low, root = _chain_paths(chain_folder, output_folder, ROOT)
         if os.path.normcase(os.path.realpath(root)) == os.path.normcase(
                 os.path.realpath(low)):
@@ -392,8 +385,7 @@ class MiniMaxH3ChainMovie:
             lambda stage: _report(unique_id, stage),
             drop=join_drop, suffix=SUFFIX)
         _report(unique_id, "done")
-        return {"ui": {"text": [movie]},
-                "result": (movie, VideoFromFile(movie))}
+        return {"ui": {"text": [movie]}}
 
 
 def register_movie_routes():

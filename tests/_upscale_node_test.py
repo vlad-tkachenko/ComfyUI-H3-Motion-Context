@@ -372,7 +372,7 @@ def chain_movie_test(outdir):
     out = node.run(**base)
     root = os.path.join(outdir, "h3_chain_movie", "h3_context")
     path = os.path.join(root, "h3_context_movie.mp4")
-    assert out["result"][0] == path, out["result"][0]
+    assert out["ui"]["text"] == [path], out["ui"]
     decodes = kinds("decode")
     assert len(decodes) == 3 and [c[2] for c in decodes] == [124] * 3, decodes
     assert [c[3] for c in decodes] == [
@@ -396,7 +396,7 @@ def chain_movie_test(outdir):
     # the same run again reuses the movie
     CALLS.clear()
     out = node.run(**base)
-    assert out["result"][0] == path and not kinds("decode") \
+    assert out["ui"]["text"] == [path] and not kinds("decode") \
         and not kinds("mp4"), CALLS
     print("chain movie: an unchanged chain reuses the movie")
 
