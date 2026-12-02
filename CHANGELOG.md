@@ -8,6 +8,15 @@ rejected any keyframe anchor other than the first or last frame. That
 landed in ComfyUI 0.34.0. Every release through 0.33.4 has the older
 layout. Each entry below says which of the two it works with.
 
+## Unreleased
+
+- **H3 Chain Movie (experimental).** Joins a finished chain's own latents
+  into one movie at the chain's resolution, with the same picture and
+  sound cuts as Chain Upscale's movie. No upscaler, model or refine, so
+  it needs neither MMH3 Ultimate Upscale nor a latent upscaler
+  checkpoint. Its frames and movie go in their own folder; a changed clip
+  is decoded again, and so is the clip after it.
+
 ## 0.8.0 - 2026-11-28
 
 Requires ComfyUI 0.34.0 or newer. Use 0.3.1 on anything older.

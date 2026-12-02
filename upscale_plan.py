@@ -657,7 +657,8 @@ def chain_soundtrack(waves, frame_counts, overlap, rate, fade_ms=FADE_MS,
     cut = samples_for(overlap, rate)
     tail = samples_for(int(drop), rate)
     fade = max(1, int(round(fade_ms * rate / 1000.0)))
-    if fade > cut:
+    if len(waves) > 1 and fade > cut:
+        # one clip has no join and needs no fade, even without an overlap
         raise ValueError("fade longer than the overlap")
     t = (np.arange(fade, dtype=np.float32) + 0.5) / fade
     rise = (0.5 - 0.5 * np.cos(np.pi * t)).astype(np.float32)

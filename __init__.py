@@ -16,11 +16,11 @@ node and therefore has no upstream test. layout_contract.py checks it
 before the first render and refuses if it ever stops holding, so an
 upstream change produces a clear error rather than a silently wrong join.
 
-join_match.py, sigma_tools.py, refine_blend.py, disk_upscale.py and
-the Chain Upscale modules (upscale_pass.py and the helpers it uses) carry
-no such dependency: they shift, scale, mix, re-sample, upscale and decode
-latent rows, and nothing else. join_match and sigma_tools at strength 0 are
-byte-identical no-ops.
+join_match.py, sigma_tools.py, refine_blend.py, disk_upscale.py,
+chain_movie.py and the Chain Upscale modules (upscale_pass.py and the
+helpers it uses) carry no such dependency: they shift, scale, mix,
+re-sample, upscale and decode latent rows, and nothing else. join_match
+and sigma_tools at strength 0 are byte-identical no-ops.
 
 Those checks run on first use, not at import, so having the pack
 installed changes nothing until you actually chain a clip.
@@ -57,6 +57,10 @@ from .upscale_pass import (
     NODE_DISPLAY_NAME_MAPPINGS as _UPSCALE_NAMES,
     register_upscale_routes,
 )
+from .chain_movie import (
+    NODE_CLASS_MAPPINGS as _MOVIE_CLASSES,
+    NODE_DISPLAY_NAME_MAPPINGS as _MOVIE_NAMES,
+)
 from .disk_upscale import (
     NODE_CLASS_MAPPINGS as _DISK_CLASSES,
     NODE_DISPLAY_NAME_MAPPINGS as _DISK_NAMES,
@@ -80,6 +84,8 @@ NODE_CLASS_MAPPINGS.update(_BLEND_CLASSES)
 NODE_DISPLAY_NAME_MAPPINGS.update(_BLEND_NAMES)
 NODE_CLASS_MAPPINGS.update(_UPSCALE_CLASSES)
 NODE_DISPLAY_NAME_MAPPINGS.update(_UPSCALE_NAMES)
+NODE_CLASS_MAPPINGS.update(_MOVIE_CLASSES)
+NODE_DISPLAY_NAME_MAPPINGS.update(_MOVIE_NAMES)
 NODE_CLASS_MAPPINGS.update(_DISK_CLASSES)
 NODE_DISPLAY_NAME_MAPPINGS.update(_DISK_NAMES)
 NODE_CLASS_MAPPINGS.update(_HOLD_CLASSES)

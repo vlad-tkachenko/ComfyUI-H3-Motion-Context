@@ -98,10 +98,10 @@ def _chain_id(low):
     return os.path.normcase(rel).replace("\\", "/")
 
 
-def _chain_paths(chain_folder, output_folder=""):
-    """(low-res chain folder, upscale folder), both absolute.
+def _chain_paths(chain_folder, output_folder="", default_root=ROOT):
+    """(low-res chain folder, output folder), both absolute.
 
-    output_folder empty: output/h3_chain_upscale/<chain folder name>.
+    output_folder empty: output/<default_root>/<chain folder name>.
     Otherwise that folder, under output/. Either way the folder records
     which chain it holds, and a different chain is refused rather than
     mixed into it.
@@ -122,10 +122,10 @@ def _chain_paths(chain_folder, output_folder=""):
             raise ValueError(
                 "%s: output_folder %r has to be a folder inside ComfyUI's "
                 "output folder, for example renders/my_chain. Leave it "
-                "empty for h3_chain_upscale/<chain folder>."
-                % (PREFIX, wanted))
+                "empty for %s/<chain folder>."
+                % (PREFIX, wanted, default_root))
     else:
-        root = os.path.join(out, ROOT, plan.upscale_folder_name(
+        root = os.path.join(out, default_root, plan.upscale_folder_name(
             os.path.relpath(low, out)))
     owner = plan.read_json(os.path.join(root, "chain.json")).get("chain")
     if owner and owner != _chain_id(low):
@@ -136,16 +136,17 @@ def _chain_paths(chain_folder, output_folder=""):
     return low, root
 
 
-def _movie_path(root, ext=None):
+def _movie_path(root, ext=None, suffix="_upscaled"):
     """The joined movie. Without ext, the one last made (a .mov for
-    ProRes), or the .mp4 when there is none yet."""
+    ProRes), or the .mp4 when there is none yet. suffix names it beside
+    the clips: _upscaled for Chain Upscale, _movie for Chain Movie."""
     if ext is None:
         named = (plan.read_json(os.path.join(root, "chain.json")).get(
             "movie") or {}).get("file")
         if named:
             return os.path.join(root, named)
         ext = "mp4"
-    return os.path.join(root, os.path.basename(root) + "_upscaled." + ext)
+    return os.path.join(root, os.path.basename(root) + suffix + "." + ext)
 
 
 def _manifest_path(root, index):
@@ -444,7 +445,7 @@ def _movie_state(root, n, key, states, video):
     return ("current" if current else "stale"), not reasons, reasons
 
 
-def _copy_problem(root, manifests, codec, encode):
+def _copy_problem(videos, manifests, codec, encode):
     """Why the movie cannot be made by copying the clip videos, or None.
 
     Copying needs every clip encoded with the movie's codec and settings,
@@ -476,7 +477,7 @@ def _copy_problem(root, manifests, codec, encode):
             have = [m["cut_at"]] if m.get("cut_at") is not None else []
         if not need <= {int(c) for c in have}:
             older.append(k)
-        if not os.path.isfile(plan.clip_video(root, k)):
+        if not os.path.isfile(videos[k - 1]):
             other.append(k)
     if other:
         return ("%s %s made with other Video settings"
@@ -580,8 +581,10 @@ def chain_status(chain_folder, mp4_key=None, output_folder="", video=True,
             "movie_reasons": movie_reasons,
             "movie_changed": _movie_changed(root, n),
             "movie_copy_problem": (
-                _copy_problem(root, [plan.read_json(_manifest_path(root, k))
-                                     for k in range(1, n + 1)],
+                _copy_problem([plan.clip_video(root, k)
+                               for k in range(1, n + 1)],
+                              [plan.read_json(_manifest_path(root, k))
+                               for k in range(1, n + 1)],
                               key["codec"], key["encode"])
                 if key is not None and video and n else None),
             "video": video,
@@ -929,16 +932,14 @@ DECODE_OK = (DECODE_METHOD, "lead-in-leveled")
 LEAD_STEPS = 5
 
 
-def _lead_in(root, index, video, overlap_steps, drop_steps=0):
-    """The previous clip's upscaled latent steps that come just before the
-    overlap, or None (first clip, no previous upscale, sizes differ).
-    drop_steps: Geiru's drop_last, the steps after the overlap."""
-    if index < 2:
+def _lead_in(previous, index, video, overlap_steps, drop_steps=0):
+    """The previous clip's latent steps that come just before the
+    overlap, or None (first clip, no previous clip, sizes differ).
+    previous is the previous clip's latent path. drop_steps: Geiru's
+    drop_last, the steps after the overlap."""
+    if index < 2 or not previous or not os.path.isfile(previous):
         return None
-    path = plan.clip_latent(root, index - 1)
-    if not os.path.isfile(path):
-        return None
-    prev, _ = _load_av(path)
+    prev, _ = _load_av(previous)
     start = (int(prev.shape[2]) - int(overlap_steps) - int(drop_steps)
              - LEAD_STEPS)
     if start < 0 or start % 5 or tuple(prev.shape[3:]) != tuple(
@@ -950,11 +951,12 @@ def _lead_in(root, index, video, overlap_steps, drop_steps=0):
     return prev[:, :, start:start + LEAD_STEPS].clone()
 
 
-def _decode_clip(vae, root, index, video, frames_dir, overlap_steps,
+def _decode_clip(vae, previous, index, video, frames_dir, overlap_steps,
                  drop_steps=0):
     """Decode a clip to PNG frames on disk, with the lead-in for every clip
-    after the first. Returns (frames written, lead-in used)."""
-    lead = _lead_in(root, index, video, overlap_steps, drop_steps)
+    after the first. previous is the previous clip's latent path, or None.
+    Returns (frames written, lead-in used)."""
+    lead = _lead_in(previous, index, video, overlap_steps, drop_steps)
     frames = _decode_video_to_disk(vae, video, frames_dir, 0, lead=lead)
     return frames, lead is not None
 
@@ -1048,6 +1050,141 @@ def _audio_id(soundtrack):
     digest.update(str(int(soundtrack["sample_rate"])).encode())
     digest.update(wave.float().cpu().numpy().tobytes())
     return digest.hexdigest()
+
+
+# ===========================================================================
+# joining a chain into one movie
+# ===========================================================================
+
+def join_movie(root, record_path, latents, frame_counts, overlap, vae,
+               audio_vae, sound, soundtrack, codec, encode, crf, preset,
+               audio_kbps, keep_frames, gpu_encode, report, drop=0,
+               videos=None, manifests=None, suffix="_upscaled"):
+    """Join clips, in order, into one movie, with the chain's own cuts.
+
+    latents[k] and frame_counts[k] are clip k+1's saved latent and its
+    whole length in frames. videos, when given, are the clips' own
+    videos, so the movie can be made by copying them instead of encoding
+    every frame again; manifests are their records. suffix names the
+    movie file beside the clip folders.
+
+    Used by H3 Chain Upscale (upscaled clips and their videos) and H3
+    Chain Movie (the chain's own low-res latents, no upscaling).
+    """
+    n = len(latents)
+    if n < 1 or len(frame_counts) != n:
+        raise ValueError("%s: no clips to join." % PREFIX)
+    stamps = [plan.stamp(path) for path in latents]
+    encoder, ext = plan.CODECS[codec]
+    movie_key = {
+        "clips": stamps, "overlap": overlap, "codec": codec,
+        "encode": encode, "sound": sound,
+        "soundtrack": _audio_id(soundtrack) if soundtrack else None,
+    }
+    if drop:
+        movie_key["geiru_drop_last"] = drop
+    movie_path = _movie_path(root, ext, suffix=suffix)
+    record = plan.read_json(record_path)
+    made = dict(record.get("movie") or {})
+    for extra in ("file", "encoder", "how"):
+        made.pop(extra, None)
+    if made == movie_key and os.path.isfile(movie_path):
+        report("joined movie already up to date")
+        return movie_path
+
+    spans = plan.picture_spans(frame_counts, overlap, drop)
+    total = sum(end - first for first, end in spans)
+    wave, rate = None, 0
+    if soundtrack is not None:
+        rate = int(soundtrack["sample_rate"])
+        raw = plan.stereo(
+            soundtrack["waveform"][0].float().cpu().numpy())
+        want = plan.samples_for(total, rate)
+        if abs(int(raw.shape[1]) - want) > rate:
+            _LOG.warning("%s: soundtrack is %.2fs, the movie %.2fs; "
+                         "cut or padded with silence to fit",
+                         PREFIX, raw.shape[1] / float(rate),
+                         total / float(plan.FPS))
+        wave = plan.fit_length(raw, want)
+    elif sound == "chain audio":
+        report("assembling the chain soundtrack")
+        waves = []
+        for k in range(n):
+            _, audio = _load_av(latents[k])
+            decoded, rate = _decode_audio(audio_vae, audio, 0,
+                                          frame_counts[k])
+            waves.append(decoded.numpy())
+        wave = plan.chain_soundtrack(waves, frame_counts, overlap, rate,
+                                     drop=drop)
+
+    def frames():
+        for k in range(n):
+            index = k + 1
+            folder = _frames_dir(root, index)
+            if _saved_frames(folder, frame_counts[k]) < spans[k][1]:
+                report("decoding clip %d again for the movie" % index)
+                os.makedirs(folder, exist_ok=True)
+                video, _ = _load_av(latents[k])
+                _decode_clip(vae, latents[k - 1] if k else None, index,
+                             video, folder, steps_for_frames(overlap),
+                             geiru_drop_steps(drop))
+                del video
+                mm.soft_empty_cache()
+            report("joining: clip %d of %d" % (index, n))
+            for i in range(*spans[k]):
+                yield _frame_path(folder, i)
+            # each frame is encoded before the next is asked for, so
+            # this clip is in the movie now. On the CPU its frames can
+            # go at once; a GPU encode keeps them until the end in case
+            # it fails and has to start again on the CPU.
+            if drop_as_we_go:
+                shutil.rmtree(folder, ignore_errors=True)
+
+    on_gpu = bool(gpu_encode) and gpu_for(encoder) in gpu_encoders()
+    drop_as_we_go = not keep_frames and not on_gpu
+    old = _movie_path(root, suffix=suffix)
+    info = {}
+    written = None
+    problem = None
+    if videos is not None:
+        problem = _copy_problem(videos, manifests or [{}] * n, codec, encode)
+    if videos is not None and problem is None:
+        # quick: copy each clip's video between its cuts, no decoding
+        report("joining: copying the clip videos")
+        parts = [(videos[k], spans[k][0],
+                  spans[k][1] if k < n - 1 else None) for k in range(n)]
+        try:
+            written = join_copies(parts, wave, rate, movie_path,
+                                  audio_kbps, pcm=codec == "ProRes")
+            info["encoder"] = (manifests or [{}])[0].get("encoder")
+            info["how"] = "copied"
+        except CopyRefused as error:
+            problem = str(error)
+    if written is None:
+        _LOG.info("%s: making the movie from frames: %s", PREFIX,
+                  problem or "no clip videos to copy")
+        # frames is passed as a function, so a GPU encode that fails
+        # partway can start again on the CPU from the first frame
+        written = write_mp4(frames, wave, rate, movie_path, encoder, crf,
+                            preset, PIXEL_FORMAT, audio_kbps,
+                            gpu=gpu_encode, info=info)
+        info["how"] = "encoded"
+    if written != total:
+        raise RuntimeError("%s: the movie got %d frames, expected %d."
+                           % (PREFIX, written, total))
+    if not keep_frames:
+        for k in range(1, n + 1):
+            shutil.rmtree(_frames_dir(root, k), ignore_errors=True)
+    if os.path.normcase(old) != os.path.normcase(movie_path) \
+            and os.path.isfile(old):
+        os.remove(old)          # the movie in its old container
+    record["movie"] = dict(movie_key, file=os.path.basename(movie_path),
+                           encoder=info.get("encoder"),
+                           how=info.get("how"))
+    plan.write_json(record_path, record)
+    _LOG.info("%s: joined %d clips, %d frames, into %s",
+              PREFIX, n, total, movie_path)
+    return movie_path
 
 
 # ===========================================================================
@@ -1541,8 +1678,8 @@ class MiniMaxH3ChainUpscale:
             mm.soft_empty_cache()
             os.makedirs(frames_dir, exist_ok=True)
             frames, led = _decode_clip(
-                vae, root, index, video, frames_dir, overlap_steps,
-                drop_steps)
+                vae, plan.clip_latent(root, index - 1), index, video,
+                frames_dir, overlap_steps, drop_steps)
             if led:
                 _LOG.info("%s: clip %d decoded with clip %d's last steps "
                           "before the overlap as a lead-in", PREFIX, index,
@@ -1590,12 +1727,12 @@ class MiniMaxH3ChainUpscale:
               soundtrack, codec, encode, crf, preset, audio_kbps, keep_frames,
               gpu_encode, report,
               drop=0):
-        """Join every clip into one movie. Refuses, saying which clips and
-        why, when they are not all upscaled and current."""
+        """Join every upscaled clip into one movie. Refuses, saying which
+        clips and why, when they are not all upscaled and current."""
+        latents = [plan.clip_latent(root, k) for k in range(1, n + 1)]
         manifests = [plan.read_json(_manifest_path(root, k))
                      for k in range(1, n + 1)]
-        stamps = [plan.stamp(plan.clip_latent(root, k))
-                  for k in range(1, n + 1)]
+        stamps = [plan.stamp(path) for path in latents]
         missing, unblended = plan.join_problems(manifests, stamps)
         if missing or unblended:
             parts = []
@@ -1610,114 +1747,12 @@ class MiniMaxH3ChainUpscale:
                              % (PREFIX, "; ".join(parts)))
 
         frame_counts = [int(m["frames"]) for m in manifests]
-        encoder, ext = plan.CODECS[codec]
-        movie_key = {
-            "clips": stamps, "overlap": overlap, "codec": codec,
-            "encode": encode, "sound": sound,
-            "soundtrack": _audio_id(soundtrack) if soundtrack else None,
-        }
-        if drop:
-            movie_key["geiru_drop_last"] = drop
-        movie_path = _movie_path(root, ext)
-        record = plan.read_json(record_path)
-        made = dict(record.get("movie") or {})
-        for extra in ("file", "encoder", "how"):
-            made.pop(extra, None)
-        if made == movie_key and os.path.isfile(movie_path):
-            report("joined movie already up to date")
-            return movie_path
-
-        spans = plan.picture_spans(frame_counts, overlap, drop)
-        total = sum(end - first for first, end in spans)
-        wave, rate = None, 0
-        if soundtrack is not None:
-            rate = int(soundtrack["sample_rate"])
-            raw = plan.stereo(
-                soundtrack["waveform"][0].float().cpu().numpy())
-            want = plan.samples_for(total, rate)
-            if abs(int(raw.shape[1]) - want) > rate:
-                _LOG.warning("%s: soundtrack is %.2fs, the movie %.2fs; "
-                             "cut or padded with silence to fit",
-                             PREFIX, raw.shape[1] / float(rate),
-                             total / float(plan.FPS))
-            wave = plan.fit_length(raw, want)
-        elif sound == "chain audio":
-            report("assembling the chain soundtrack")
-            waves = []
-            for k in range(n):
-                _, audio = _load_av(plan.clip_latent(root, k + 1))
-                decoded, rate = _decode_audio(audio_vae, audio, 0,
-                                              frame_counts[k])
-                waves.append(decoded.numpy())
-            wave = plan.chain_soundtrack(waves, frame_counts, overlap, rate,
-                                         drop=drop)
-
-        def frames():
-            for k in range(n):
-                index = k + 1
-                folder = _frames_dir(root, index)
-                if _saved_frames(folder, frame_counts[k]) < spans[k][1]:
-                    report("decoding clip %d again for the movie" % index)
-                    os.makedirs(folder, exist_ok=True)
-                    video, _ = _load_av(plan.clip_latent(root, index))
-                    _decode_clip(vae, root, index, video, folder,
-                                 steps_for_frames(overlap),
-                                 geiru_drop_steps(drop))
-                    del video
-                    mm.soft_empty_cache()
-                report("joining: clip %d of %d" % (index, n))
-                for i in range(*spans[k]):
-                    yield _frame_path(folder, i)
-                # each frame is encoded before the next is asked for, so
-                # this clip is in the movie now. On the CPU its frames can
-                # go at once; a GPU encode keeps them until the end in case
-                # it fails and has to start again on the CPU.
-                if drop_as_we_go:
-                    shutil.rmtree(folder, ignore_errors=True)
-
-        on_gpu = bool(gpu_encode) and gpu_for(encoder) in gpu_encoders()
-        drop_as_we_go = not keep_frames and not on_gpu
-        old = _movie_path(root)
-        info = {}
-        written = None
-        problem = _copy_problem(root, manifests, codec, encode)
-        if problem is None:
-            # quick: copy each clip's video between its cuts, no decoding
-            report("joining: copying the clip videos")
-            parts = [(plan.clip_video(root, k + 1), spans[k][0],
-                      spans[k][1] if k < n - 1 else None) for k in range(n)]
-            try:
-                written = join_copies(parts, wave, rate, movie_path,
-                                      audio_kbps, pcm=codec == "ProRes")
-                info["encoder"] = manifests[0].get("encoder")
-                info["how"] = "copied"
-            except CopyRefused as error:
-                problem = str(error)
-        if written is None:
-            _LOG.info("%s: making the movie from frames: %s", PREFIX,
-                      problem)
-            # frames is passed as a function, so a GPU encode that fails
-            # partway can start again on the CPU from the first frame
-            written = write_mp4(frames, wave, rate, movie_path, encoder, crf,
-                                preset, PIXEL_FORMAT, audio_kbps,
-                                gpu=gpu_encode, info=info)
-            info["how"] = "encoded"
-        if written != total:
-            raise RuntimeError("%s: the movie got %d frames, expected %d."
-                               % (PREFIX, written, total))
-        if not keep_frames:
-            for k in range(1, n + 1):
-                shutil.rmtree(_frames_dir(root, k), ignore_errors=True)
-        if os.path.normcase(old) != os.path.normcase(movie_path) \
-                and os.path.isfile(old):
-            os.remove(old)          # the movie in its old container
-        record["movie"] = dict(movie_key, file=os.path.basename(movie_path),
-                               encoder=info.get("encoder"),
-                               how=info.get("how"))
-        plan.write_json(record_path, record)
-        _LOG.info("%s: joined %d clips, %d frames, into %s",
-                  PREFIX, n, total, movie_path)
-        return movie_path
+        videos = [plan.clip_video(root, k) for k in range(1, n + 1)]
+        return join_movie(root, record_path, latents, frame_counts, overlap,
+                          vae, audio_vae, sound, soundtrack, codec, encode,
+                          crf, preset, audio_kbps, keep_frames, gpu_encode,
+                          report, drop=drop, videos=videos,
+                          manifests=manifests, suffix="_upscaled")
 
 
 # ===========================================================================

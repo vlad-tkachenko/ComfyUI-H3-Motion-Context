@@ -142,6 +142,13 @@ def test_picture_spans():
         raise AssertionError("too short accepted")
 
 
+def test_soundtrack_one_clip():
+    # no join, so no overlap or fade is needed, even for a short clip
+    wave = np.zeros((2, plan.samples_for(22, RATE)), np.float32)
+    out = plan.chain_soundtrack([wave], [22], 0, RATE)
+    assert out.shape == wave.shape, (out.shape, wave.shape)
+
+
 def tone(frames, freq, rate=RATE, start_frame=0):
     """A stereo tone on the chain timeline, so overlapping clips agree."""
     n = plan.samples_for(frames, rate)

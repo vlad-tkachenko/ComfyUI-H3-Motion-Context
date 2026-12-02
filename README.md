@@ -805,6 +805,55 @@ One chain per output folder. The folder records which chain it holds,
 and pointing a different chain at it is refused rather than mixing the
 two.
 
+## Joining a chain without upscaling (experimental)
+
+**H3 Chain Movie** joins a finished chain's own latents into one movie at
+the chain's resolution. It is the counterpart to H3 Chain Upscale's movie
+button for when you don't want a larger picture: no upscaler, no model and
+no refine.
+
+It uses the same cuts as Chain Upscale's movie:
+
+- **Picture:** each clip's overlapping head is kept and the previous
+  clip's tail is dropped.
+- **Sound:** the previous clip's tail is kept and this clip's head is
+  dropped; the previous clip's last 20 ms fade across the join.
+- **Geiru drop:** with it on, every clip but the last also loses its last
+  17 frames, picture and sound.
+
+Clips after the first are decoded with the previous clip's last latent
+steps before the overlap in front of them, then those frames are dropped,
+so the first frames after each join are not brighter than the rest. The
+pin and the Geiru drop are read from the chain when Save Latent recorded
+them; the node's settings are only the fallback.
+
+### Wiring
+
+```
+H3 video VAE                          -> vae
+H3 audio VAE                          -> audio_vae (for chain audio)
+an audio file (optional)              -> soundtrack
+```
+
+Set `chain_folder` to the chain's folder, pick the video settings, and
+queue. `output_folder` empty puts everything in
+`output/h3_chain_movie/<chain folder>/`:
+
+- `<folder name>_movie.mp4` (`.mov` for ProRes), the joined movie
+- `clip_00001/frames/` while frames are kept
+- `frames.json`, which clips the kept frames belong to
+
+The movie is made by decoding the latents and encoding once. Keeping the
+frames lets a later Video setting change skip the decode. Re-queueing an
+unchanged chain reuses the movie; a clip that changed is decoded again,
+and so is the clip after it, whose head was decoded with a lead-in from
+it.
+
+The chain itself is only read from. Point `output_folder` somewhere other
+than the chain, and do not point it at a Chain Upscale folder: the upscale
+keeps its own frames and clip videos there, and the node refuses rather
+than mixing them.
+
 ## H3 Disk Decode
 
 Decodes any H3 video+audio latent to PNG frames on disk, then builds an
@@ -1123,6 +1172,7 @@ Open an issue.
 | `sparse_hold.py` | H3 Sparse Hold (experimental): runs the join dense under ComfyUI's sparse attention. |
 | `badge_node.py`, `web/h3_badge.js` | H3 Motion Context Badge: the pack's badge, on the canvas. |
 | `upscale_pass.py` | H3 Chain Upscale (experimental): upscale, refine, join fade, decode and movie, one clip per run. Also H3 Chain Prompt, which hands it each clip's recorded prompt. |
+| `chain_movie.py` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. |
 | `upscale_plan.py` | Chain folders, clip state, recorded labels, and the joined movie's picture and sound cuts. No torch. |
 | `chain_upscale.py` | The refine: tiles sized from a token budget, stepped together, with the head held. |
 | `chain_noise.py` | Noise laid on the chain timeline, so clips share it across the overlap. |
@@ -1138,7 +1188,7 @@ Open an issue.
 | `tests/freeze_detect.py` | Stretches where the picture stops moving. |
 | `tests/_mock_harness.py`, `tests/_node_smoke_test.py`, `tests/_probe_node_test.py` | Layout, node and probe tests, numpy only. |
 | `tests/_disk_plan_test.py` | Upscale and disk decode math, plain Python. |
-| `tests/_upscale_plan_test.py`, `tests/_upscale_node_test.py` | Chain Upscale planning and the node end to end, numpy only. |
+| `tests/_upscale_plan_test.py`, `tests/_upscale_node_test.py` | Chain Upscale planning and both movie nodes end to end, numpy only. |
 | `tests/_geiru_drop_test.py` | Geiru drop through every node that uses it, no torch. |
 | `tests/_video_out_test.py` | Video writing in every codec, the GPU fallback, B-frame copy joins, browser copies and frame grabs, with real PyAV. |
 | `tests/_disk_torch_test.py` | The disk decode and tiled upscale against stock behavior. Needs ComfyUI's Python. |

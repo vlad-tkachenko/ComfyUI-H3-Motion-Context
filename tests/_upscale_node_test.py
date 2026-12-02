@@ -161,7 +161,8 @@ def install(outdir):
 
     stub("nodes", _st_load=load, _write_safetensors=save,
          _under_output=under_output, _under_root=under_root)
-    stub("refine_blend", steps_for_frames=steps_for_frames)
+    stub("refine_blend", pixel_frames=pixel_frames,
+         steps_for_frames=steps_for_frames)
 
     # the refine's sampler and sigmas are built on the node from its own
     # settings: stand-ins that say which settings they came from
@@ -349,6 +350,108 @@ def model_ids(up):
 
 def kinds(name):
     return [c for c in CALLS if c[0] == name]
+
+
+def chain_movie_test(outdir):
+    """H3 Chain Movie: the chain joined without upscaling."""
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir
+    import h3up_pkg.chain_movie as cm
+    from h3up_pkg import upscale_pass as up
+    required = cm.MiniMaxH3ChainMovie.INPUT_TYPES()["required"]
+    assert "upscale_model" not in required and "model" not in required \
+        and "conditioning" not in required, required
+    node = cm.MiniMaxH3ChainMovie()
+    make_chain(outdir, 3)
+    base = dict(vae="vae", chain_folder="h3_context", output_folder="",
+                pin_length="22", geiru_drop_last="off",
+                sound="chain audio", codec="H.264", crf=14,
+                encoder_speed="slow", audio_kbps="320",
+                keep_frames=True, gpu_encode=False, audio_vae="avae")
+
+    CALLS.clear()
+    out = node.run(**base)
+    root = os.path.join(outdir, "h3_chain_movie", "h3_context")
+    path = os.path.join(root, "h3_context_movie.mp4")
+    assert out["result"][0] == path, out["result"][0]
+    decodes = kinds("decode")
+    assert len(decodes) == 3 and [c[2] for c in decodes] == [124] * 3, decodes
+    assert [c[3] for c in decodes] == [
+        None, ((1, 24, 5, 4, 6), 1.0), ((1, 24, 5, 4, 6), 2.0)], decodes
+    joined = [c for c in kinds("mp4") if c[1].endswith("_movie.mp4")]
+    total = 102 + 102 + 124
+    assert joined == [("mp4", "h3_context_movie.mp4", total,
+                       (2, int(round(total / 24.0 * RATE))), "libx264")], \
+        joined
+    assert not kinds("upscale") and not kinds("refine"), CALLS
+    print("chain movie: low-res clips joined, %d frames, no upscaling"
+          % total)
+
+    # the same run again reuses the movie
+    CALLS.clear()
+    out = node.run(**base)
+    assert out["result"][0] == path and not kinds("decode") \
+        and not kinds("mp4"), CALLS
+    print("chain movie: an unchanged chain reuses the movie")
+
+    # clip 2 remade: it and clip 3 (whose lead-in used it) decode again
+    clip2 = os.path.join(outdir, "h3_context", "clip_00002.safetensors")
+    a_steps = int(round(pixel_frames(37) * 5 / 3.0))
+    save(clip2, {"video": T(np.full((1, 24, 37, 4, 6), 9, np.float32)),
+                 "audio": T(np.full((1, 32, 2, a_steps), 9, np.float32))})
+    CALLS.clear()
+    node.run(**base)
+    decodes = kinds("decode")
+    assert len(decodes) == 2, decodes
+    assert [c[3][1] for c in decodes] == [1.0, 9.0], decodes
+    print("chain movie: a remade clip decodes it and the next again")
+
+    # a pin recorded in the chain wins over the node setting
+    outdir2 = tempfile.mkdtemp()
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir2
+    make_chain(outdir2, 2, pins=[0, 22])
+    node.run(**dict(base, pin_length="5"))
+    root2 = os.path.join(outdir2, "h3_chain_movie", "h3_context")
+    made = up.plan.read_json(os.path.join(root2, "chain.json"))["movie"]
+    assert made["overlap"] == 22, made
+    print("chain movie: the pin recorded in the chain wins")
+
+    # a single short clip has no join, so the pin cannot shorten it
+    outdir3 = tempfile.mkdtemp()
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir3
+    make_chain(outdir3, 1, steps=7)
+    CALLS.clear()
+    node.run(**base)
+    joined = [c for c in kinds("mp4") if c[1].endswith("_movie.mp4")]
+    assert joined and joined[0][2] == 22, joined
+    print("chain movie: a single short clip needs no overlap")
+
+    # an upscale folder is not a movie folder, and the chain is not either
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir2
+    uproot = os.path.join(outdir2, "h3_chain_upscale", "h3_context")
+    os.makedirs(os.path.join(uproot, "clip_00001"), exist_ok=True)
+    save(os.path.join(uproot, "clip_00001", "latent.safetensors"), {
+        "video": T(np.zeros((1, 24, 5, 4, 6), np.float32)),
+        "audio": T(np.zeros((1, 32, 2, 5), np.float32))})
+    up.plan.write_json(os.path.join(uproot, "clip_00001", "manifest.json"),
+                       {"latent_done": True})
+    for output, text in (
+            ("h3_chain_upscale/h3_context",
+             "already holds an H3 Chain Upscale"),
+            ("h3_context", "different folder from the chain")):
+        try:
+            node.run(**dict(base, output_folder=output))
+        except ValueError as error:
+            assert text in str(error), (text, str(error))
+        else:
+            raise AssertionError("accepted output_folder %r" % output)
+    try:
+        node.run(**dict(base, audio_vae=None))
+    except ValueError as error:
+        assert "audio_vae is not wired" in str(error), str(error)
+    else:
+        raise AssertionError("chain audio without an audio VAE was accepted")
+    print("chain movie: refuses an upscale folder, the chain folder, and "
+          "chain audio without the audio VAE")
 
 
 def main():
@@ -1091,6 +1194,8 @@ def main():
         else:
             raise AssertionError("preview of %r" % bad)
     print("player: browser copy into temp, frame grab, unknown clips refused")
+
+    chain_movie_test(tempfile.mkdtemp())
 
     model_ids(up)
 
