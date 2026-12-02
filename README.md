@@ -198,9 +198,10 @@ Save.
 - **Chain** is Approve on a loop. After a finished clip it bumps
   Load/Save and keeps going, so a 0/1 clip you already made becomes 1/2
   rather than a re-roll. The exception is Load 0 / Save 1 with no clip 1
-  on disk: it generates that first clip, then auto-approves. **segments**
+  on disk: it generates that first clip, then auto-approves. **clips**
   is how many clips that loop runs: 5 means five clips then stop, 0 means
-  keep going until you click **Stop**.
+  keep going until you click **Stop**. Wire H3 Motion Iterator's `clips`
+  output here to follow its shot list.
 - **Reset** sets Load 0 / Save 1. It does not queue and does not delete
   files.
 - **Clear latents** deletes numbered chain slots
@@ -938,6 +939,31 @@ For 192 frame clips with `context_length` 22 at 24 fps:
 Write your timecodes against the sampled column; that is what the model
 sees.
 
+### Shot lists with H3 Motion Iterator
+
+**H3 Motion Clip** is one shot: a prompt, a duration, and up to four
+optional `IMAGE` inputs. **H3 Motion Iterator** picks the shot for the
+current clip and outputs its prompt and pictures for Reference to Video.
+Wire the Clips into the Iterator's `clip_0`, `clip_1` ... inputs and wire
+the Iterator's `clip_index` input (it has no widget); it selects
+`clip_<clip_index>` by name.
+
+Use Load Latent's `clip_index` output for a 0-based list (0 is the first
+clip), or H3 Chain Prompt's `clip_index` for a 1-based list (1 is the
+first clip), and number the Clip inputs the same way. `style` is
+prepended to every shot's prompt; put `{prompt}` in the style to place the
+shot prompt yourself. Leave any `image_0` to `image_3` slot unconnected
+when a shot has no picture there.
+
+Below the prompt are five guardrail switches, all **on** by default:
+Anatomy, Text, Physics, Consistency and Camera. Each enabled switch
+appends its guardrail paragraph below the shot prompt, so it travels
+through the Iterator with that shot.
+
+The Iterator also outputs `clips`, the number of connected Clip nodes.
+Wire it into H3 Motion Context Chain's `clips` field to make the chain run
+the whole shot list.
+
 ## Why the audio needed work
 
 The first version ran pinned audio through H3's reference mechanism, which
@@ -1187,6 +1213,7 @@ Open an issue.
 | `sigma_tools.py` | H3 Start Noise, sigmas for a refine pass, and H3 Sigmas Tail (experimental), which reshapes the last few noise levels of the schedule. |
 | `sparse_hold.py` | H3 Sparse Hold (experimental): runs the join dense under ComfyUI's sparse attention. |
 | `badge_node.py`, `web/h3_badge.js` | H3 Motion Context Badge: the pack's badge, on the canvas. |
+| `motion_iterator.py`, `web/h3_motion_iterator.js` | H3 Motion Clip and H3 Motion Iterator: a shot list of prompts and up to four optional reference images per shot, selected by clip index. The script adds the Guardrails heading above the switches. |
 | `upscale_pass.py` | H3 Chain Upscale (experimental): upscale, refine, join fade, decode and movie, one clip per run. Also H3 Chain Prompt, which hands it each clip's recorded prompt. |
 | `chain_movie.py`, `web/h3_chain_movie.js` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. Its panel has a Recreate movie button and a player with join markers. |
 | `upscale_plan.py` | Chain folders, clip state, recorded labels, and the joined movie's picture and sound cuts. No torch. |

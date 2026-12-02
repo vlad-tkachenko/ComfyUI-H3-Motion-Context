@@ -5,6 +5,7 @@ const LOAD = "MiniMaxH3MotionContextLoadLatent";
 const SAVE = "MiniMaxH3MotionContextSaveLatent";
 const REFINE = "MiniMaxH3RefineBlend";
 const CHAIN = "MiniMaxH3MotionContextChain";
+const ITERATOR = "MiniMaxH3MotionIterator";
 const MAX = 9999;
 
 const CSS = `
@@ -182,8 +183,22 @@ function writeClip(node, value) {
   return true;
 }
 
-function coerceSegments(node) {
-  const w = node?.widgets?.find((x) => x.name === "segments");
+function linkedClips(node) {
+  const graph = node?.graph || app.graph;
+  const input = node?.inputs?.find((i) => i.name === "clips");
+  if (!graph || input?.link == null) return null;
+  const links = graph.links;
+  const link = typeof links?.get === "function"
+    ? links.get(input.link) : links?.[input.link];
+  if (!link) return null;
+  const source = graph.getNodeById?.(link.origin_id);
+  if (source?.comfyClass !== ITERATOR) return null;
+  return (source.inputs || []).filter(
+    (i) => /^clip_\d+$/.test(i.name) && i.link != null).length;
+}
+
+function coerceClips(node) {
+  const w = node?.widgets?.find((x) => x.name === "clips");
   if (!w) return 0;
   const n = parseInt(w.value, 10);
   const v = Number.isFinite(n) && n >= 0 ? n : 0;
@@ -191,27 +206,28 @@ function coerceSegments(node) {
   return v;
 }
 
-function wireSegments(node) {
-  const w = node?.widgets?.find((x) => x.name === "segments");
-  if (!w || w._h3mcSeg) return;
-  w._h3mcSeg = true;
+function wireClips(node) {
+  const w = node?.widgets?.find((x) => x.name === "clips");
+  if (!w || w._h3mcClips) return;
+  w._h3mcClips = true;
   const prev = w.serializeValue?.bind(w);
   w.serializeValue = async function (n, i) {
     if (prev) {
       try { await prev(n, i); } catch (e) { /* keep coercing */ }
     }
-    return coerceSegments(node);
+    return coerceClips(node);
   };
   const prevCb = w.callback;
   w.callback = function () {
-    coerceSegments(node);
+    coerceClips(node);
     return prevCb?.apply(this, arguments);
   };
-  coerceSegments(node);
+  coerceClips(node);
 }
 
-function readSegments(ctrl) {
-  return coerceSegments(ctrl);
+function readClips(ctrl) {
+  const linked = linkedClips(ctrl);
+  return linked == null ? coerceClips(ctrl) : linked;
 }
 
 function paint(ctrl) {
@@ -341,7 +357,7 @@ app.registerExtension({
     const onNodeCreated = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
       const r = onNodeCreated?.apply(this, arguments);
-      wireSegments(this);
+      wireClips(this);
       injectCss();
       const root = document.createElement("div");
       root.className = "h3mc-chain";
@@ -359,7 +375,7 @@ app.registerExtension({
       reroll.title = "Make the current clip again. Use this instead of ComfyUI's Run button.";
       const chainBtn = document.createElement("button");
       chainBtn.textContent = "Chain";
-      chainBtn.title = "Keep making clips one after another, until segments is reached or you click Stop.";
+      chainBtn.title = "Keep making clips one after another, until clips is reached or you click Stop.";
       const resetBtn = document.createElement("button");
       resetBtn.textContent = "Reset";
       resetBtn.title = "Go back to the first clip. Nothing is deleted or run.";
@@ -400,7 +416,7 @@ app.registerExtension({
           return;
         }
         this._h3mc.chaining = true;
-        this._h3mc.remaining = readSegments(this);
+        this._h3mc.remaining = readClips(this);
         paint(this);
         if (!await startChain(this)) stopChain(this);
       };
@@ -433,8 +449,8 @@ app.registerExtension({
     const onConfigure = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function () {
       const r = onConfigure?.apply(this, arguments);
-      wireSegments(this);
-      coerceSegments(this);
+      wireClips(this);
+      coerceClips(this);
       return r;
     };
   },

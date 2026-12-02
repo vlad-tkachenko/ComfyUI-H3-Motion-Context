@@ -1629,7 +1629,7 @@ class MiniMaxH3MotionContextChain:
     Load, Save, and this node must sit in the same canvas group or the
     buttons do nothing. Chain is Approve on a loop. At Load 0 / Save 1
     with no clip 1 on disk it generates that first clip instead of
-    advancing into a missing file. segments > 0 stops Chain after that
+    advancing into a missing file. clips > 0 stops Chain after that
     many clips; 0 keeps going until Stop. Reset only sets 0/1. Clear
     latents deletes numbered chain slots, not custom filenames.
     Execute is a no-op; the buttons and two HTTP routes do the work.
@@ -1639,10 +1639,12 @@ class MiniMaxH3MotionContextChain:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "segments": ("INT", {
+                "clips": ("INT", {
                     "default": 0, "min": 0, "max": 9999, "step": 1,
                     "tooltip": "How many clips Chain makes before stopping. "
-                               "0 keeps going until you click Stop."
+                               "0 keeps going until you click Stop. Wire H3 "
+                               "Motion Iterator's clips output here to follow "
+                               "its shot list."
                 }),
             },
         }
@@ -1654,7 +1656,7 @@ class MiniMaxH3MotionContextChain:
     DESCRIPTION = ("Buttons that move a chain forward one clip at a time. "
                    "Load, Save and this node must sit in the same group.")
 
-    def noop(self, segments=0):
+    def noop(self, clips=0):
         return ()
 
 
