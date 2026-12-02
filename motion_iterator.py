@@ -1,28 +1,32 @@
 """H3 Motion Iterator: pick a shot's prompt and reference pictures.
 
-A Clip node describes one clip: a prompt, a duration, and up to four
-optional IMAGE inputs. Any number of Clips can be wired into an
-Iterator's ``clip_0``, ``clip_1`` ... inputs; the Iterator takes a
-``clip_index`` and hands back the prompt and pictures for that clip.
+A Clip node describes one clip: a prompt, a duration, and any number of
+optional picture, audio and video-frame inputs. Any number of Clips can be
+wired into an Iterator's ``clip_0``, ``clip_1`` ... inputs; the Iterator
+takes a ``clip_index`` and hands back the prompt and media for that clip.
 
 The Iterator's outputs go straight into MiniMax H3 Reference to Video:
 
     H3 Motion Clip (shot 0) --\
     H3 Motion Clip (shot 1) ---> H3 Motion Iterator -> prompt
-    H3 Motion Clip (shot 2) --/                     -> image_0
-                                                    -> image_1
-                                                    -> image_2
-                                                    -> image_3
+    H3 Motion Clip (shot 2) --/                     -> image_0 ..
+                                                    -> audio_0 .. audio_3
+                                                    -> video_0 .. video_3
+
 
 ``clip_index`` selects ``clip_<clip_index>`` by name, so a graph can
 use Load Latent's clip_index (0 for the first clip) or H3 Chain Prompt's
 clip_index (1 for the first clip) by numbering the Clip inputs the
-same way. ``style`` is applied to every shot's prompt.
+same way. ``shared_prompt`` is placed above every shot's prompt.
 """
 
 from comfy_api.latest import io
 
 MotionClip = io.Custom("H3_MOTION_CLIP")
+MAX_INPUTS = 100
+MAX_IMAGES = 100
+MAX_AUDIO = 100
+MAX_VIDEO = 100
 
 # Appended below a shot's prompt when their switch is on. Each keeps the
 # label so the model sees which failure mode the block is guarding.
@@ -68,21 +72,50 @@ def _guardrail_prompt(prompt, *switches):
     return "\n\n".join(blocks)
 
 
-def _style_prompt(style, prompt):
-    """Put the Iterator's style on a shot's prompt.
+def _media_outputs(kind, prefix, noun, count):
+    return [kind.Output(
+        display_name="%s_%d" % (prefix, i),
+        tooltip="Reference %s %d for this shot. Nothing when the shot has "
+                "no %s there." % (noun, i + 1, noun))
+        for i in range(count)]
 
-    ``{prompt}`` in the style places the shot prompt explicitly; otherwise
-    the style is put in front of it. Empty halves contribute nothing.
-    """
-    style = (style or "").strip()
-    prompt = (prompt or "").strip()
-    if not style:
-        return prompt
-    if "{prompt}" in style:
-        return style.replace("{prompt}", prompt).strip()
+
+def _media_span(entries, key):
+    needed = 0
+    for shot_entry in entries.values():
+        items = shot_entry.get(key) or {}
+        indices = [int(name.rsplit("_", 1)[1]) for name in items
+                   if "_" in name and name.rsplit("_", 1)[1].isdigit()]
+        if indices:
+            needed = max(needed, max(indices) + 1)
+    return needed
+
+
+def _connected_output_slots(prompt, node_id):
     if not prompt:
-        return style
-    return "%s, %s" % (style, prompt)
+        return None
+    node_id = str(node_id)
+    slots = set()
+    for node in prompt.values():
+        for value in (node.get("inputs") or {}).values():
+            if isinstance(value, list) and len(value) >= 2 \
+                    and str(value[0]) == node_id:
+                try:
+                    slots.add(int(value[1]))
+                except (TypeError, ValueError):
+                    pass
+    return slots
+
+
+def _shared_prompt(shared, prompt):
+    """Put the Iterator's shared prompt above a shot's prompt."""
+    shared = (shared or "").strip()
+    prompt = (prompt or "").strip()
+    if not shared:
+        return prompt
+    if not prompt:
+        return shared
+    return shared + "\n\n" + prompt
 
 
 class MiniMaxH3MotionClip(io.ComfyNode):
@@ -93,7 +126,7 @@ class MiniMaxH3MotionClip(io.ComfyNode):
             display_name="H3 Motion Clip",
             category="conditioning/minimax",
             description="One shot for H3 Motion Iterator: a prompt, a "
-                        "duration, and up to four reference pictures.",
+                        "duration, and any number of reference pictures.",
             inputs=[
                 io.Float.Input("duration", default=5.0, min=0.0, max=3600.0,
                                step=0.1,
@@ -101,9 +134,10 @@ class MiniMaxH3MotionClip(io.ComfyNode):
                                        "Carried with the shot; not sent to the "
                                        "model by itself."),
                 io.String.Input("prompt", multiline=True, default="",
-                                tooltip="What happens in this shot. <Picture 1> "
-                                        "to <Picture 4> refer to image_0 to "
-                                        "image_3, in order."),
+                                tooltip="What happens in this shot. <Picture n>, "
+                                        "<Audio n> and <Video n> refer to "
+                                        "image_<n-1>, audio_<n-1> and "
+                                        "video_<n-1>, in order."),
                 io.Boolean.Input("guard_anatomy", display_name="Anatomy",
                                  default=True, label_on="on", label_off="off",
                                  tooltip="Append the anatomy guardrail below "
@@ -126,12 +160,30 @@ class MiniMaxH3MotionClip(io.ComfyNode):
                                          "this shot's prompt."),
                 io.Autogrow.Input(
                     "images", optional=True,
-                    tooltip="Up to four reference pictures for this shot. "
-                            "Leave a slot unconnected to use no picture "
-                            "there.",
+                    tooltip="Reference pictures for this shot. Add as many as "
+                            "needed; leave a slot unconnected to use no "
+                            "picture there.",
                     template=io.Autogrow.TemplatePrefix(
                         input=io.Image.Input("image"),
-                        prefix="image_", min=0, max=4),
+                        prefix="image_", min=0, max=MAX_INPUTS),
+                ),
+                io.Autogrow.Input(
+                    "audios", optional=True,
+                    tooltip="Reference audio for this shot. Add as many as "
+                            "needed; leave a slot unconnected to use no "
+                            "audio there.",
+                    template=io.Autogrow.TemplatePrefix(
+                        input=io.Audio.Input("audio"),
+                        prefix="audio_", min=0, max=MAX_INPUTS),
+                ),
+                io.Autogrow.Input(
+                    "videos", optional=True,
+                    tooltip="Reference video frames for this shot. Add as many "
+                            "as needed; leave a slot unconnected to use no "
+                            "video there.",
+                    template=io.Autogrow.TemplatePrefix(
+                        input=io.Image.Input("video"),
+                        prefix="video_", min=0, max=MAX_INPUTS),
                 ),
             ],
             outputs=[
@@ -142,7 +194,7 @@ class MiniMaxH3MotionClip(io.ComfyNode):
     @classmethod
     def execute(cls, duration, prompt, guard_anatomy=True, guard_text=True,
                 guard_physics=True, guard_consistency=True, guard_camera=True,
-                images=None) -> io.NodeOutput:
+                images=None, audios=None, videos=None) -> io.NodeOutput:
         # duration rides with the shot for a later clip-length step.
         return io.NodeOutput({
             "duration": float(duration),
@@ -150,6 +202,8 @@ class MiniMaxH3MotionClip(io.ComfyNode):
                 prompt, guard_anatomy, guard_text, guard_physics,
                 guard_consistency, guard_camera),
             "images": images or {},
+            "audios": audios or {},
+            "videos": videos or {},
         })
 
 
@@ -160,7 +214,7 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
             node_id="MiniMaxH3MotionIterator",
             display_name="H3 Motion Iterator",
             category="conditioning/minimax",
-            description="Picks the prompt and reference pictures for one clip "
+            description="Picks the prompt and reference media for one clip "
                         "from a list of H3 Motion Clip nodes.",
             inputs=[
                 io.Int.Input("clip_index", min=0, max=9999,
@@ -170,11 +224,10 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
                                      "clip) or H3 Chain Prompt's clip_index (1 "
                                      "for the first clip) and number the "
                                      "Clip inputs to match."),
-                io.String.Input("style", default="", multiline=True,
-                                tooltip="Applied to every shot's prompt. Use "
-                                        "{prompt} to place the shot prompt "
-                                        "yourself; otherwise the style is put "
-                                        "in front of it."),
+                io.String.Input("shared_prompt", default="", multiline=True,
+                                tooltip="Placed at the top of every shot's "
+                                        "prompt, followed by a blank line and "
+                                        "the shot prompt."),
                 io.Autogrow.Input(
                     "clips", optional=True,
                     template=io.Autogrow.TemplatePrefix(
@@ -182,33 +235,21 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
                         prefix="clip_", min=0, max=100),
                 ),
             ],
+            hidden=[io.Hidden.prompt, io.Hidden.unique_id],
             outputs=[
                 io.String.Output(display_name="prompt"),
-                io.Image.Output(
-                    display_name="image_0",
-                    tooltip="First reference picture for this shot. Nothing "
-                            "when the shot has no first picture."),
-                io.Image.Output(
-                    display_name="image_1",
-                    tooltip="Second reference picture for this shot. Nothing "
-                            "when the shot has no second picture."),
-                io.Image.Output(
-                    display_name="image_2",
-                    tooltip="Third reference picture for this shot. Nothing "
-                            "when the shot has no third picture."),
-                io.Image.Output(
-                    display_name="image_3",
-                    tooltip="Fourth reference picture for this shot. Nothing "
-                            "when the shot has no fourth picture."),
                 io.Int.Output(
                     display_name="clips",
                     tooltip="How many clip_<n> inputs are connected. Wire it "
                             "into H3 Motion Context Chain's clips field."),
+                *_media_outputs(io.Image, "image", "picture", MAX_IMAGES),
+                *_media_outputs(io.Audio, "audio", "audio", MAX_AUDIO),
+                *_media_outputs(io.Image, "video", "video", MAX_VIDEO),
             ],
         )
 
     @classmethod
-    def execute(cls, clip_index, style, clips=None) -> io.NodeOutput:
+    def execute(cls, clip_index, shared_prompt, clips=None) -> io.NodeOutput:
         index = int(clip_index)
         name = "clip_%d" % index
         entries = clips or {}
@@ -219,11 +260,49 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
                 "h3_motion_context: %s is not connected to H3 Motion "
                 "Iterator (connected: %s). Wire that H3 Motion Clip "
                 "node, or change clip_index." % (name, available))
+
+        hidden = cls.hidden
+        slots = _connected_output_slots(
+            hidden.prompt, hidden.unique_id) if hidden else None
+        image_end = 2 + MAX_IMAGES
+        audio_end = image_end + MAX_AUDIO
+        video_end = audio_end + MAX_VIDEO
+        counts = None if slots is None else {
+            "images": sum(1 for slot in slots if 2 <= slot < image_end),
+            "audios": sum(1 for slot in slots
+                          if image_end <= slot < audio_end),
+            "videos": sum(1 for slot in slots
+                          if audio_end <= slot < video_end),
+        }
+        for key, prefix, noun, limit in (
+                ("images", "image", "picture", MAX_IMAGES),
+                ("audios", "audio", "audio", MAX_AUDIO),
+                ("videos", "video", "video", MAX_VIDEO)):
+            if counts is None:
+                break
+            needed = _media_span(entries, key)
+            count = counts[key]
+            if needed > count:
+                if needed <= limit:
+                    hint = "Connect %s_%d on the Iterator" % (prefix, count)
+                else:
+                    hint = ("H3 Motion Iterator only exposes %s_0 to %s_%d"
+                            % (prefix, prefix, limit - 1))
+                raise ValueError(
+                    "h3_motion_context: a H3 Motion Clip has %s inputs "
+                    "connected up to %s_%d, but H3 Motion Iterator has %d "
+                    "%s output(s) connected. %s, or disconnect the extra "
+                    "Clip %s input(s)."
+                    % (noun, prefix, needed - 1, count, noun, hint, noun))
+
         images = shot.get("images") or {}
-        return io.NodeOutput(_style_prompt(style, shot["prompt"]),
-                             images.get("image_0"), images.get("image_1"),
-                             images.get("image_2"), images.get("image_3"),
-                             len(entries))
+        audios = shot.get("audios") or {}
+        videos = shot.get("videos") or {}
+        return io.NodeOutput(
+            _shared_prompt(shared_prompt, shot["prompt"]), len(entries),
+            *(images.get("image_%d" % i) for i in range(MAX_IMAGES)),
+            *(audios.get("audio_%d" % i) for i in range(MAX_AUDIO)),
+            *(videos.get("video_%d" % i) for i in range(MAX_VIDEO)))
 
 
 NODE_CLASS_MAPPINGS = {

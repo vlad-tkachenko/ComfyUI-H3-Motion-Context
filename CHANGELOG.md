@@ -11,14 +11,18 @@ layout. Each entry below says which of the two it works with.
 ## Unreleased
 
 - **H3 Motion Clip and H3 Motion Iterator.** One Clip node per shot, each
-  with a prompt, a duration and up to four optional `IMAGE` inputs. Five
-  guardrail switches (Anatomy, Text, Physics, Consistency, Camera) are on
-  by default and append their guardrail text below the shot prompt. The
-  Iterator picks `clip_<clip_index>` and outputs that shot's prompt and
-  pictures for Reference to Video, with a shared `style` applied to every
-  prompt. The Iterator's `clips` output is the number of connected clip
-  inputs; H3 Motion Context Chain's `segments` field is now `clips` and
-  follows that output when wired.
+  with a prompt, a duration and dynamic picture, audio and video inputs.
+  Five guardrail switches (Anatomy, Text, Physics, Consistency, Camera)
+  are on by default and append their guardrail text below the shot prompt.
+  The Iterator picks `clip_<clip_index>` and outputs that shot's prompt
+  and media for Reference to Video, with a `shared_prompt` placed above
+  every shot prompt. Its image, audio and video outputs each grow one at a
+  time as the previous output in that group is linked. A run stops if a
+  Clip has more inputs in any group than the Iterator has connected for
+  it. The Iterator's `clips` output is the number of connected clip
+  inputs; H3
+  Motion Context Chain's `segments` field is now `clips` and follows that
+  output when wired.
 - **H3 Chain Movie (experimental).** Joins a finished chain's own latents
   into one movie at the chain's resolution, with the same picture and
   sound cuts as Chain Upscale's movie. No upscaler, model or refine, so
