@@ -200,7 +200,7 @@ Save.
   rather than a re-roll. The exception is Load 0 / Save 1 with no clip 1
   on disk: it generates that first clip, then auto-approves. **clips**
   is how many clips that loop runs: 5 means five clips then stop, 0 means
-  keep going until you click **Stop**. Wire H3 Motion Iterator's `clips`
+  keep going until you click **Stop**. Wire H3 Motion Clip Iterator's `clips`
   output here to follow its shot list.
 - **Reset** sets Load 0 / Save 1. It does not queue and does not delete
   files.
@@ -939,33 +939,31 @@ For 192 frame clips with `context_length` 22 at 24 fps:
 Write your timecodes against the sampled column; that is what the model
 sees.
 
-### Shot lists with H3 Motion Iterator
+### Shot lists with H3 Motion Clip Iterator
 
-**H3 Motion Clip** is one shot: a prompt, a duration, and any number of
-optional picture, audio and video-frame inputs. **H3 Motion Iterator**
-picks the shot for the current clip and outputs its prompt and media for
-Reference to Video. Wire the Clips into the Iterator's `clip_0`, `clip_1`
-... inputs and wire the Iterator's `clip_index` input (it has no widget);
-it selects `clip_<clip_index>` by name.
+**H3 Motion Clip** is one shot: a prompt, a duration, and up to nine
+picture inputs, three video-frame inputs, three video-audio inputs and
+three audio inputs. Each video-audio slot is the soundtrack of the
+same-numbered video slot.
+**H3 Motion Clip Iterator** picks the shot for the current clip and outputs its
+prompt and media for Reference to Video. Wire the Clips into the
+Iterator's `clip_0`, `clip_1` ... inputs and wire the Iterator's
+`clip_index` input (it has no widget); it selects `clip_<clip_index>` by
+name.
 
 Use Load Latent's `clip_index` output for a 0-based list (0 is the first
 clip), or H3 Chain Prompt's `clip_index` for a 1-based list (1 is the
-first clip), and number the Clip inputs the same way. `shared_prompt` is
-placed at the top of every shot's prompt, followed by a blank line and the
-shot prompt. Leave any `image_<n>`, `audio_<n>` or `video_<n>` slot
-unconnected when a shot has nothing there.
+first clip), and number the Clip inputs the same way. Media slot numbers
+start at 1, so `<Picture 1>` uses `picture_1`. Leave any `picture_<n>`, `video_<n>`, `video_audio_<n>` or
+`audio_<n>` slot unconnected when a shot has nothing there.
 
 Each media group starts with its `_0` output visible. `image_<n>`,
-`audio_<n>` and `video_<n>` appear when the matching `_<n-1>` output is
-linked, so the outputs grow with the media you wire. Each group goes up to
-100. If any Clip has an image, audio or video input beyond the Iterator's
+`video_<n>`, `video_audio_<n>` and `audio_<n>` appear when the matching
+`_<n-1>` output is linked, so the outputs grow with the media you wire.
+Pictures go up to 9; video, video-audio and audio go up to 3. If any Clip
+has a picture, video, video-audio or audio input beyond the Iterator's
 last linked output for that group, the run stops and names the missing
 output rather than silently dropping it.
-
-Below the prompt are five guardrail switches, all **on** by default:
-Anatomy, Text, Physics, Consistency and Camera. Each enabled switch
-appends its guardrail paragraph below the shot prompt, so it travels
-through the Iterator with that shot.
 
 The Iterator also outputs `clips`, the number of connected Clip nodes, and
 `duration`, the selected shot's planned length in seconds. Wire `clips`
@@ -1221,7 +1219,7 @@ Open an issue.
 | `sigma_tools.py` | H3 Start Noise, sigmas for a refine pass, and H3 Sigmas Tail (experimental), which reshapes the last few noise levels of the schedule. |
 | `sparse_hold.py` | H3 Sparse Hold (experimental): runs the join dense under ComfyUI's sparse attention. |
 | `badge_node.py`, `web/h3_badge.js` | H3 Motion Context Badge: the pack's badge, on the canvas. |
-| `motion_iterator.py`, `web/h3_motion_iterator.js` | H3 Motion Clip and H3 Motion Iterator: a shot list of prompts with dynamic picture, audio and video inputs per shot, selected by clip index. The script adds the Guardrails heading and grows the Iterator's media outputs as they are linked. |
+| `motion_iterator.py`, `web/h3_motion_iterator.js` | H3 Motion Clip and H3 Motion Clip Iterator: a shot list of prompts with dynamic picture, video, video-audio and audio inputs per shot, selected by clip index. The script grows the Iterator's media outputs as they are linked. |
 | `upscale_pass.py` | H3 Chain Upscale (experimental): upscale, refine, join fade, decode and movie, one clip per run. Also H3 Chain Prompt, which hands it each clip's recorded prompt. |
 | `chain_movie.py`, `web/h3_chain_movie.js` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. Its panel has a Recreate movie button and a player with join markers. |
 | `upscale_plan.py` | Chain folders, clip state, recorded labels, and the joined movie's picture and sound cuts. No torch. |

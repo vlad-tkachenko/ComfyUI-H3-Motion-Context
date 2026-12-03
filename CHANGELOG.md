@@ -14,23 +14,25 @@ layout. Each entry below says which of the two it works with.
   Movie and H3 Chain Upscale now do nothing while the chain has no clips
   instead of failing the run that makes the first clip, such as after
   **Clear latents**.
-- **H3 Motion Clip and H3 Motion Iterator.** One Clip node per shot, each
-  with a prompt, a duration and dynamic picture, audio and video inputs.
-  Five guardrail switches (Anatomy, Text, Physics, Consistency, Camera)
-  are on by default and append their guardrail text below the shot prompt.
+- **H3 Motion Clip and H3 Motion Clip Iterator.** One Clip node per shot, each
+  with a prompt, a duration and dynamic picture, video, video-audio and
+  audio inputs. Video-audio slots are the soundtrack of the
+  same-numbered video slot. Reference inputs are numbered from 1:
+  `picture_1`, `video_1`, `video_audio_1`, `audio_1`, and so on, to match
+  the `<Picture n>`, `<Audio n>` and `<Video n>` prompt references.
+  Pictures go up to 9; video, video-audio and audio go up to 3.
   The Iterator picks `clip_<clip_index>` and outputs that shot's prompt
-  and media for Reference to Video, with a `shared_prompt` placed above
-  every shot prompt. Its image, audio and video outputs each grow one at a
-  time as the previous output in that group is linked. A run stops if a
-  Clip has more inputs in any group than the Iterator has connected for
-  it. The Iterator's `clips` output is the number of connected clip
-  inputs, and its `duration` output is the selected shot's planned length;
-  H3
-  Motion Context Chain's `segments` field is now `clips` and follows that
-  output when wired. Its node height is derived from the outputs it is
-  showing, so loading, pasting or duplicating it no longer shrinks it a
-  little more each time, and disconnecting a clip no longer expands it to
-  the full output list.
+  and media for Reference to Video. Its image, video, video-audio and
+  audio outputs each grow one at a time as the previous output in that
+  group is linked. A run
+  stops if a Clip has more inputs in any group than the Iterator has
+  connected for it. The Iterator's `clips` output is the number of
+  connected clip inputs, and its `duration` output is the selected shot's
+  planned length; H3 Motion Context Chain's `segments` field is now
+  `clips` and follows that output when wired. Its node height is derived
+  from the outputs it is showing, so loading, pasting or duplicating it no
+  longer shrinks it a little more each time, and disconnecting a clip no
+  longer expands it to the full output list.
 - **H3 Chain Movie (experimental).** Joins a finished chain's own latents
   into one movie at the chain's resolution, with the same picture and
   sound cuts as Chain Upscale's movie. No upscaler, model or refine, so
