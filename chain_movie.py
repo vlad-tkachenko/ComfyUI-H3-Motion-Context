@@ -1,4 +1,4 @@
-"""H3 Chain Movie: join a finished chain at its own resolution.
+"""H3 Chain Movie: join a finished chain into one movie.
 
 EXPERIMENTAL
 
@@ -12,9 +12,10 @@ Upscale's movie uses:
               fades the two together over the first few hundredths of a
               second.
 
-No upscaler, no model and no refine: every clip is decoded from its
-latent, so the movie comes out at the chain's own resolution. Use H3
-Chain Upscale instead when you want the movie at a higher resolution.
+No model and no refine. At Upscale 1.0 every clip is decoded from its
+latent, so the movie comes out at the chain's own resolution. Above 1.0
+the latents are upscaled before they are decoded, with the same tiled
+upscaler H3 Chain Upscale uses.
 
 The pin length and the Geiru drop are read from the chain when Save
 Latent recorded them; the node's settings are only the fallback for
@@ -37,7 +38,9 @@ import shutil
 
 import folder_paths
 
+from . import tile_plan
 from . import upscale_plan as plan
+from .disk_upscale import upscale_list
 from .refine_blend import pixel_frames, steps_for_frames
 from .upscale_pass import (
     AUDIO_KBPS,
@@ -89,19 +92,22 @@ def _holds_upscale(root):
     return False
 
 
-def _drop_changed_frames(root, latents):
-    """Forget decoded frames whose latent changed.
+def _drop_changed_frames(root, latents, upscale_key=None):
+    """Forget decoded frames whose latent or upscale settings changed.
 
-    A clip's frames come from its latent. The clip after it is decoded with
-    a lead-in from those same latent steps, so its frames go too when this
-    one changes. The record is written before decoding, so a stopped run
-    resumes instead of starting over.
+    A clip's frames come from its latent, scaled when Upscale is above
+    1.0. The clip after it is decoded with a lead-in from those same
+    latent steps, so its frames go too when this one changes. The record
+    is written before decoding, so a stopped run resumes instead of
+    starting over.
     """
     record_path = os.path.join(root, "frames.json")
     known = plan.read_json(record_path)
     changed = []
     for index, latent in enumerate(latents, start=1):
         stamp = plan.stamp(latent)
+        if upscale_key:
+            stamp = "%s|%s" % (stamp, upscale_key)
         if known.get(str(index)) != stamp:
             changed.append(index)
             known[str(index)] = stamp
@@ -118,8 +124,8 @@ def _check_root(root):
     if _holds_upscale(root):
         raise ValueError(
             "%s: %s already holds an H3 Chain Upscale. Pick another "
-            "output_folder; the unscaled movie must not share the "
-            "upscale's frames." % (PREFIX, root))
+            "output_folder; the movie must not share the upscale's "
+            "frames." % (PREFIX, root))
 
 
 def _movie_file(chain_folder, output_folder=""):
@@ -272,6 +278,18 @@ class MiniMaxH3ChainMovie:
                     "tooltip": "Encode on an NVIDIA card when possible. Much "
                                "faster on long chains. Falls back to the CPU "
                                "if it fails. Switching it re-encodes."}),
+                "upscale": ("FLOAT", {
+                    "default": 1.0, "min": 1.0, "max": 4.0, "step": 0.05,
+                    "tooltip": "1.0 keeps the chain's own resolution. Above "
+                               "1.0 upscales each latent before the movie is "
+                               "decoded, with the same tiled upscaler H3 "
+                               "Chain Upscale uses. Rounds to the nearest 32 "
+                               "pixels; a value that rounds back to the "
+                               "chain's size is skipped."}),
+                "upscale_model": (upscale_list() or [""], {
+                    "tooltip": "The H3 latent upscaler, from "
+                               "models/latent_upscale_models. Only used when "
+                               "Upscale is above 1.0."}),
             },
             "optional": {
                 "audio_vae": ("VAE", {
@@ -289,9 +307,10 @@ class MiniMaxH3ChainMovie:
     OUTPUT_NODE = True
     CATEGORY = "latent/minimax"
     DESCRIPTION = (
-        "Experimental. Joins a finished low-res chain's latents into one "
-        "movie at the chain's own resolution, with the same seamless cuts "
-        "as H3 Chain Upscale's movie. No upscaling.")
+        "Experimental. Joins a finished chain's latents into one movie "
+        "with the same seamless cuts as H3 Chain Upscale's movie. At "
+        "Upscale 1.0 it is the chain's own resolution; above 1.0 the "
+        "latents are upscaled first.")
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
@@ -300,8 +319,8 @@ class MiniMaxH3ChainMovie:
 
     def run(self, vae, chain_folder, output_folder, pin_length,
             geiru_drop_last, sound, codec, crf, encoder_speed, audio_kbps,
-            keep_frames, gpu_encode, audio_vae=None, soundtrack=None,
-            unique_id=None):
+            keep_frames, gpu_encode, upscale=1.0, upscale_model="",
+            audio_vae=None, soundtrack=None, unique_id=None):
         low, root = _chain_paths(chain_folder, output_folder, ROOT)
         if os.path.normcase(os.path.realpath(root)) == os.path.normcase(
                 os.path.realpath(low)):
@@ -360,6 +379,28 @@ class MiniMaxH3ChainMovie:
                     for shape in shapes)))
         frame_counts = [pixel_frames(shape[0]) for shape in shapes]
 
+        scale = round(float(upscale), 2)
+        if not 1.0 <= scale <= 4.0:
+            raise ValueError("%s: upscale must be 1.0 to 4.0." % PREFIX)
+        up = None
+        if scale > 1.0:
+            out_size = (tile_plan.target_size(size[0], scale),
+                        tile_plan.target_size(size[1], scale))
+            if out_size == size:
+                _LOG.info("%s: %.2fx rounds back to the chain's %dx%d; the "
+                          "movie stays at the chain's own resolution",
+                          PREFIX, scale, size[1] * 16, size[0] * 16)
+                scale = 1.0
+            elif not upscale_model:
+                raise ValueError(
+                    "%s: upscale is %.2fx, so pick an upscale model."
+                    % (PREFIX, scale))
+            else:
+                up = (upscale_model, scale)
+        frames_key = None
+        if up:
+            frames_key = "%s|%s" % (plan.scale_key(scale), upscale_model)
+
         if sound == "chain audio" and audio_vae is None:
             raise ValueError(
                 "%s: sound is chain audio but audio_vae is not wired. Wire "
@@ -377,7 +418,7 @@ class MiniMaxH3ChainMovie:
 
         os.makedirs(root, exist_ok=True)
         record_path, _ = _chain_record(root, low)
-        _drop_changed_frames(root, latents)
+        _drop_changed_frames(root, latents, frames_key)
         # a chain of one clip has no join, so its pin and drop must not
         # shrink the only clip (or reject a clip shorter than the pin)
         join_overlap = overlap if n > 1 else 0
@@ -387,7 +428,7 @@ class MiniMaxH3ChainMovie:
             audio_vae, sound, soundtrack, codec, encode, int(crf),
             encoder_speed, audio_kbps, keep_frames, bool(gpu_encode),
             lambda stage: _report(unique_id, stage),
-            drop=join_drop, suffix=SUFFIX)
+            drop=join_drop, suffix=SUFFIX, upscale=up)
         _report(unique_id, "done")
         return {"ui": {"text": [movie]}}
 

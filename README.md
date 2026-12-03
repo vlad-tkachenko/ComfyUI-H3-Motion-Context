@@ -806,12 +806,14 @@ One chain per output folder. The folder records which chain it holds,
 and pointing a different chain at it is refused rather than mixing the
 two.
 
-## Joining a chain without upscaling (experimental)
+## Joining a chain into a movie (experimental)
 
-**H3 Chain Movie** joins a finished chain's own latents into one movie at
-the chain's resolution. It is the counterpart to H3 Chain Upscale's movie
-button for when you don't want a larger picture: no upscaler, no model and
-no refine.
+**H3 Chain Movie** joins a finished chain's own latents into one movie.
+At **Upscale** 1.0 it is the chain's own resolution and needs no
+upscaler, model or refine. Above 1.0 the latents are upscaled before they
+are decoded, with the same tiled upscaler H3 Chain Upscale uses, so that
+needs a latent upscaler checkpoint and MMH3 Ultimate Upscale installed.
+There is still no refine: the movie is the chain plus the upscale.
 
 It uses the same cuts as Chain Upscale's movie:
 
@@ -837,7 +839,8 @@ an audio file (optional)              -> soundtrack
 ```
 
 Set `chain_folder` to the chain's folder, pick the video settings, and
-queue. `output_folder` empty puts everything in
+queue. `upscale` above 1.0 uses the chosen `upscale_model`, up to 4x;
+1.0 skips the upscaler. `output_folder` empty puts everything in
 `output/h3_chain_movie/<chain folder>/`:
 
 - `<folder name>_movie.mp4` (`.mov` for ProRes), the joined movie
@@ -869,7 +872,8 @@ its widgets, the same way Chain Upscale does:
   bar, frame stepping, join looping, slow motion, full view and frame
   drag. H.265 and ProRes files get a browser copy for the player, like the
   Chain Upscale panel.
-- **Settings:** the node's own movie settings, in one list.
+- **Settings:** the node's own movie settings, in one list, including
+  **Upscale** (1.0 to 4.0) and the upscale model it uses above 1.0.
 
 ## H3 Disk Decode
 
@@ -1221,7 +1225,7 @@ Open an issue.
 | `badge_node.py`, `web/h3_badge.js` | H3 Motion Context Badge: the pack's badge, on the canvas. |
 | `motion_iterator.py`, `web/h3_motion_iterator.js` | H3 Motion Clip and H3 Motion Clip Iterator: a shot list of prompts with dynamic picture, video, video-audio and audio inputs per shot, selected by clip index. The script grows the Iterator's media outputs as they are linked. |
 | `upscale_pass.py` | H3 Chain Upscale (experimental): upscale, refine, join fade, decode and movie, one clip per run. Also H3 Chain Prompt, which hands it each clip's recorded prompt. |
-| `chain_movie.py`, `web/h3_chain_movie.js` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie at the chain's resolution, with the same cuts, no upscaling. Its panel has a Recreate movie button and a player with join markers. |
+| `chain_movie.py`, `web/h3_chain_movie.js` | H3 Chain Movie (experimental): joins a finished chain's own latents into a movie with the same cuts, at the chain's resolution or upscaled first. Its panel has a Recreate movie button and a player with join markers. |
 | `upscale_plan.py` | Chain folders, clip state, recorded labels, and the joined movie's picture and sound cuts. No torch. |
 | `chain_upscale.py` | The refine: tiles sized from a token budget, stepped together, with the head held. |
 | `chain_noise.py` | Noise laid on the chain timeline, so clips share it across the overlap. |

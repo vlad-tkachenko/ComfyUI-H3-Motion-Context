@@ -932,14 +932,10 @@ DECODE_OK = (DECODE_METHOD, "lead-in-leveled")
 LEAD_STEPS = 5
 
 
-def _lead_in(previous, index, video, overlap_steps, drop_steps=0):
-    """The previous clip's latent steps that come just before the
-    overlap, or None (first clip, no previous clip, sizes differ).
-    previous is the previous clip's latent path. drop_steps: Geiru's
-    drop_last, the steps after the overlap."""
-    if index < 2 or not previous or not os.path.isfile(previous):
-        return None
-    prev, _ = _load_av(previous)
+def _lead_from(prev, index, video, overlap_steps, drop_steps=0):
+    """The lead-in taken from a loaded previous clip, or None when the two
+    do not line up. prev is the previous clip's latent, video this clip's.
+    """
     start = (int(prev.shape[2]) - int(overlap_steps) - int(drop_steps)
              - LEAD_STEPS)
     if start < 0 or start % 5 or tuple(prev.shape[3:]) != tuple(
@@ -949,6 +945,17 @@ def _lead_in(previous, index, video, overlap_steps, drop_steps=0):
                      "out a little brighter", PREFIX, index, index - 1)
         return None
     return prev[:, :, start:start + LEAD_STEPS].clone()
+
+
+def _lead_in(previous, index, video, overlap_steps, drop_steps=0):
+    """The previous clip's latent steps that come just before the
+    overlap, or None (first clip, no previous clip, sizes differ).
+    previous is the previous clip's latent path. drop_steps: Geiru's
+    drop_last, the steps after the overlap."""
+    if index < 2 or not previous or not os.path.isfile(previous):
+        return None
+    prev, _ = _load_av(previous)
+    return _lead_from(prev, index, video, overlap_steps, drop_steps)
 
 
 def _decode_clip(vae, previous, index, video, frames_dir, overlap_steps,
@@ -1059,17 +1066,20 @@ def _audio_id(soundtrack):
 def join_movie(root, record_path, latents, frame_counts, overlap, vae,
                audio_vae, sound, soundtrack, codec, encode, crf, preset,
                audio_kbps, keep_frames, gpu_encode, report, drop=0,
-               videos=None, manifests=None, suffix="_upscaled"):
+               videos=None, manifests=None, suffix="_upscaled",
+               upscale=None):
     """Join clips, in order, into one movie, with the chain's own cuts.
 
     latents[k] and frame_counts[k] are clip k+1's saved latent and its
     whole length in frames. videos, when given, are the clips' own
     videos, so the movie can be made by copying them instead of encoding
     every frame again; manifests are their records. suffix names the
-    movie file beside the clip folders.
+    movie file beside the clip folders. upscale, when given, is
+    (model_name, scale) and upscales each clip's latent before it is
+    decoded.
 
     Used by H3 Chain Upscale (upscaled clips and their videos) and H3
-    Chain Movie (the chain's own low-res latents, no upscaling).
+    Chain Movie (the chain's own latents, upscaled only when asked).
     """
     n = len(latents)
     if n < 1 or len(frame_counts) != n:
@@ -1083,6 +1093,9 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
     }
     if drop:
         movie_key["geiru_drop_last"] = drop
+    if upscale:
+        movie_key["upscale_model"] = upscale[0]
+        movie_key["scale"] = plan.scale_key(upscale[1])
     movie_path = _movie_path(root, ext, suffix=suffix)
     record = plan.read_json(record_path)
     made = dict(record.get("movie") or {})
@@ -1118,6 +1131,9 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
                                      drop=drop)
 
     def frames():
+        overlap_steps = steps_for_frames(overlap)
+        drop_steps = geiru_drop_steps(drop)
+        prev_lead = None
         for k in range(n):
             index = k + 1
             folder = _frames_dir(root, index)
@@ -1125,11 +1141,38 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
                 report("decoding clip %d again for the movie" % index)
                 os.makedirs(folder, exist_ok=True)
                 video, _ = _load_av(latents[k])
-                _decode_clip(vae, latents[k - 1] if k else None, index,
-                             video, folder, steps_for_frames(overlap),
-                             geiru_drop_steps(drop))
+                if upscale:
+                    report("upscaling clip %d for the movie" % index)
+                    video = upscale_video(video, upscale[0], upscale[1])
+                    lead = prev_lead
+                    if k and lead is None:
+                        # this clip is decoded again but the one before it
+                        # was not, so upscale it once for the lead-in
+                        report("upscaling clip %d's tail for the lead-in"
+                               % k)
+                        previous, _ = _load_av(latents[k - 1])
+                        previous = upscale_video(previous, upscale[0],
+                                                 upscale[1])
+                        lead = _lead_from(previous, index, video,
+                                          overlap_steps, drop_steps)
+                        del previous
+                        mm.soft_empty_cache()
+                    _decode_video_to_disk(vae, video, folder, 0, lead=lead)
+                    if k + 1 < n and _saved_frames(
+                            _frames_dir(root, k + 2), frame_counts[k + 1]) \
+                            < spans[k + 1][1]:
+                        prev_lead = _lead_from(video, index + 1, video,
+                                               overlap_steps, drop_steps)
+                    else:
+                        prev_lead = None
+                else:
+                    _decode_clip(vae, latents[k - 1] if k else None, index,
+                                 video, folder, overlap_steps, drop_steps)
+                    prev_lead = None
                 del video
                 mm.soft_empty_cache()
+            else:
+                prev_lead = None
             report("joining: clip %d of %d" % (index, n))
             for i in range(*spans[k]):
                 yield _frame_path(folder, i)

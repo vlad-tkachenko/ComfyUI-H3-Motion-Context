@@ -34,14 +34,15 @@ layout. Each entry below says which of the two it works with.
   longer shrinks it a little more each time, and disconnecting a clip no
   longer expands it to the full output list.
 - **H3 Chain Movie (experimental).** Joins a finished chain's own latents
-  into one movie at the chain's resolution, with the same picture and
-  sound cuts as Chain Upscale's movie. No upscaler, model or refine, so
-  it needs neither MMH3 Ultimate Upscale nor a latent upscaler
-  checkpoint. Its frames and movie go in their own folder; a changed clip
-  is decoded again, and so is the clip after it. A panel with a **Recreate
-  movie** button and a player with join markers, frame stepping, join
-  looping, slow motion, full view and frame drag, the same player Chain
-  Upscale has.
+  into one movie with the same picture and sound cuts as Chain Upscale's
+  movie. **Upscale** 1.0 keeps the chain's resolution and needs no
+  upscaler, model or refine. Above 1.0 the latents are upscaled first,
+  with the same tiled upscaler Chain Upscale uses; there is still no
+  refine. Its frames and movie go in their own folder; a changed clip,
+  or one decoded with other upscale settings, is decoded again, and so is
+  the clip after it. A panel with a **Recreate movie** button and a player
+  with join markers, frame stepping, join looping, slow motion, full view
+  and frame drag, the same player Chain Upscale has.
 
 ## 0.8.0 - 2026-11-28
 

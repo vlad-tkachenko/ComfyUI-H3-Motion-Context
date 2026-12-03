@@ -41,6 +41,9 @@ const CSS = `
 .h3cm-row{display:flex;gap:6px;align-items:center;}
 .h3cm-row>label{width:78px;flex:none;opacity:.8;}
 .h3cm-row>select,.h3cm-row>input{flex:1;}
+.h3cm-slider{display:flex;flex:1;gap:6px;align-items:center;min-width:0;}
+.h3cm-slider>input{flex:1;min-width:0;accent-color:#9cc8ff;}
+.h3cm-slider>.h3cm-size{width:38px;text-align:right;}
 .h3cm-note{opacity:.7;font-size:11px;min-height:13px;}
 .h3cm-status{opacity:.85;font-size:11.5px;min-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .h3cm-size{opacity:.7;font-size:11px;white-space:nowrap;flex:none;}
@@ -286,10 +289,13 @@ function mainAction(node) {
     return { kind: "none", enabled: false, text: "Recreate movie",
              title: `No clips in ${chainFolder(node)} yet.` };
   }
+  const up = Number(value(node, "upscale")) || 1;
+  const size = up > 1
+    ? `at ${up.toFixed(2).replace(/\.?0+$/, "")}x, upscaling the latents first`
+    : "at the chain's own resolution";
   return { kind: "movie", enabled: true, text: "Recreate movie",
-           title: "Join every clip into one movie at the chain's own "
-             + "resolution, with the Video settings. Nothing is upscaled. "
-             + "An unchanged chain reuses the movie it already has." };
+           title: `Join every clip into one movie ${size}, with the Video `
+             + "settings. An unchanged chain reuses the movie it already has." };
 }
 
 // ---------------------------------------------------------------------
@@ -383,6 +389,39 @@ function numberBox(node, name) {
     if (document.activeElement !== input) input.value = value(node, name);
   });
   return input;
+}
+
+function slider(node, name) {
+  const box = tip(el("div", "h3cm-slider"), name);
+  const input = tip(el("input"), name);
+  input.type = "range";
+  const o = widget(node, name)?.options || {};
+  if (o.min != null) input.min = o.min;
+  if (o.max != null) input.max = o.max;
+  input.step = o.step ?? 0.05;
+  const readout = el("span", "h3cm-size");
+  const show = () => {
+    const v = Number(input.value);
+    readout.textContent = Number.isFinite(v)
+      ? `${v.toFixed(2).replace(/\.?0+$/, "")}x` : "";
+  };
+  input.oninput = show;
+  input.onchange = () => {
+    let v = Number(input.value);
+    if (!Number.isFinite(v)) v = value(node, name);
+    if (o.min != null) v = Math.max(o.min, v);
+    if (o.max != null) v = Math.min(o.max, v);
+    setValue(node, name, v);
+    changed(node);
+  };
+  node._h3cm.paints.push(() => {
+    if (document.activeElement !== input) {
+      input.value = value(node, name) ?? o.min ?? 1;
+      show();
+    }
+  });
+  box.append(input, readout);
+  return box;
 }
 
 function textBox(node, name, placeholder) {
@@ -482,6 +521,11 @@ function paintSettings(node) {
   ui.outNote.textContent = st && !st.error
     ? `The movie goes to output/${st.output}.`
     : "";
+  const scaling = Number(value(node, "upscale")) > 1;
+  ui.upscaleNote.textContent = scaling
+    ? "The latents are upscaled before the movie is decoded."
+    : "1.0x keeps the chain's own resolution.";
+  dim(ui.modelRow, !scaling, "Only used when Upscale is above 1.0.");
 }
 
 function buildSettings(node) {
@@ -491,6 +535,8 @@ function buildSettings(node) {
   ui.pinRow = row("Pin", segmented(node, "pin_length"));
   ui.pinNote = el("div", "h3cm-note");
   ui.geiruRow = row("Geiru drop", segmented(node, "geiru_drop_last"));
+  ui.upscaleNote = el("div", "h3cm-note");
+  ui.modelRow = row("Model", dropdown(node, "upscale_model"));
   ui.encodeRows = [
     row("CRF", numberBox(node, "crf")),
     row("Speed", dropdown(node, "encoder_speed")),
@@ -502,6 +548,9 @@ function buildSettings(node) {
     row("Output", textBox(node, "output_folder",
                           "h3_chain_movie/<chain folder>")),
     ui.outNote,
+    row("Upscale", slider(node, "upscale")),
+    ui.upscaleNote,
+    ui.modelRow,
     ui.pinRow,
     ui.pinNote,
     ui.geiruRow,

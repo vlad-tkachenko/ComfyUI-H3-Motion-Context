@@ -353,12 +353,12 @@ def kinds(name):
 
 
 def chain_movie_test(outdir):
-    """H3 Chain Movie: the chain joined without upscaling."""
+    """H3 Chain Movie: the chain joined, at its size or upscaled first."""
     sys.modules["folder_paths"].get_output_directory = lambda: outdir
     import h3up_pkg.chain_movie as cm
     from h3up_pkg import upscale_pass as up
     required = cm.MiniMaxH3ChainMovie.INPUT_TYPES()["required"]
-    assert "upscale_model" not in required and "model" not in required \
+    assert "upscale_model" in required and "model" not in required \
         and "conditioning" not in required, required
     node = cm.MiniMaxH3ChainMovie()
     make_chain(outdir, 3)
@@ -366,7 +366,8 @@ def chain_movie_test(outdir):
                 pin_length="22", geiru_drop_last="off",
                 sound="chain audio", codec="H.264", crf=14,
                 encoder_speed="slow", audio_kbps="320",
-                keep_frames=True, gpu_encode=False, audio_vae="avae")
+                keep_frames=True, gpu_encode=False, upscale=1.0,
+                upscale_model="u", audio_vae="avae")
 
     empty = tempfile.mkdtemp()
     os.makedirs(os.path.join(empty, "h3_context"))
@@ -410,6 +411,38 @@ def chain_movie_test(outdir):
     assert out["ui"]["text"] == [path] and not kinds("decode") \
         and not kinds("mp4"), CALLS
     print("chain movie: an unchanged chain reuses the movie")
+
+    # Upscale above 1.0: every latent is scaled before it is decoded, with
+    # the same cuts and lead-in, and the movie is the same length
+    CALLS.clear()
+    out = node.run(**dict(base, upscale=2.0))
+    assert out["ui"]["text"] == [path], out["ui"]
+    assert [c[1] for c in kinds("upscale")] == [2.0] * 3, kinds("upscale")
+    decodes = kinds("decode")
+    assert [c[3] for c in decodes] == [
+        None, ((1, 24, 5, 8, 12), 1.0), ((1, 24, 5, 8, 12), 2.0)], decodes
+    joined = [c for c in kinds("mp4") if c[1].endswith("_movie.mp4")]
+    assert joined == [("mp4", "h3_context_movie.mp4", total,
+                       (2, int(round(total / 24.0 * RATE))), "libx264")], \
+        joined
+    CALLS.clear()
+    node.run(**dict(base, upscale=2.0))
+    assert not kinds("upscale") and not kinds("decode") \
+        and not kinds("mp4"), CALLS
+    try:
+        node.run(**dict(base, upscale=2.0, upscale_model=""))
+    except ValueError as error:
+        assert "pick an upscale model" in str(error), str(error)
+    else:
+        raise AssertionError("an upscale without a model was accepted")
+    print("chain movie: Upscale above 1.0 scales the latents first, and an "
+          "unchanged chain reuses the movie")
+
+    # back to 1.0: the upscaled frames are not reused
+    CALLS.clear()
+    node.run(**base)
+    assert not kinds("upscale"), CALLS
+    assert len(kinds("decode")) == 3, CALLS
 
     # clip 2 remade: it and clip 3 (whose lead-in used it) decode again
     clip2 = os.path.join(outdir, "h3_context", "clip_00002.safetensors")
