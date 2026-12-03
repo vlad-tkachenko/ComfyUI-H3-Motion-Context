@@ -153,10 +153,6 @@ def _manifest_path(root, index):
     return os.path.join(plan.clip_dir(root, index), "manifest.json")
 
 
-def _frames_dir(root, index):
-    return os.path.join(plan.clip_dir(root, index), "frames")
-
-
 def _chain_record(root, low):
     """The chain's own record: which chain it is, its noise seed, and the
     last movie built.
@@ -283,7 +279,7 @@ def _clip_state(root, found, index, mp4_key=None, video=True):
         finished = (m.get("latent_done")
                     and os.path.isfile(plan.clip_latent(root, index)))
     if not finished:
-        if m or os.path.isdir(_frames_dir(root, index)):
+        if m or os.path.isdir(plan.frames_dir(root, index)):
             return "partial", None, None
         return "new", None, None
     if m.get("source") != plan.stamp(found[index]):
@@ -549,6 +545,7 @@ def chain_status(chain_folder, mp4_key=None, output_folder="", video=True,
     low, root = _chain_paths(chain_folder, output_folder)
     kind, found = plan.chain_kind(low)
     n = plan.chain_length(found)
+    plan.migrate_frames(root, n)
     key = _mp4_key(mp4_key)
     pin, pin_problem = plan.chain_pin(kind, found, n)
     drop, drop_problem = plan.chain_drop(found, n)
@@ -657,9 +654,17 @@ def clear_frames(chain_folder, output_folder=""):
     if not os.path.isdir(root):
         return 0
     for name in os.listdir(root):
-        frames = os.path.join(root, name, "frames")
-        if name.startswith("clip_") and os.path.isdir(frames):
-            shutil.rmtree(frames, ignore_errors=True)
+        m = plan.CLIP_DIR.match(name)
+        if not m:
+            continue
+        clip = plan.clip_dir(root, int(m.group(1)))
+        gone = False
+        for sub in (plan.FRAMES, plan.LEGACY_FRAMES):
+            frames = os.path.join(clip, sub)
+            if os.path.isdir(frames):
+                shutil.rmtree(frames, ignore_errors=True)
+                gone = True
+        if gone:
             removed += 1
     return removed
 
@@ -1136,7 +1141,7 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
         prev_lead = None
         for k in range(n):
             index = k + 1
-            folder = _frames_dir(root, index)
+            folder = plan.frames_dir(root, index)
             if _saved_frames(folder, frame_counts[k]) < spans[k][1]:
                 report("decoding clip %d again for the movie" % index)
                 os.makedirs(folder, exist_ok=True)
@@ -1159,7 +1164,7 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
                         mm.soft_empty_cache()
                     _decode_video_to_disk(vae, video, folder, 0, lead=lead)
                     if k + 1 < n and _saved_frames(
-                            _frames_dir(root, k + 2), frame_counts[k + 1]) \
+                            plan.frames_dir(root, k + 2), frame_counts[k + 1]) \
                             < spans[k + 1][1]:
                         prev_lead = _lead_from(video, index + 1, video,
                                                overlap_steps, drop_steps)
@@ -1217,7 +1222,7 @@ def join_movie(root, record_path, latents, frame_counts, overlap, vae,
                            % (PREFIX, written, total))
     if not keep_frames:
         for k in range(1, n + 1):
-            shutil.rmtree(_frames_dir(root, k), ignore_errors=True)
+            shutil.rmtree(plan.frames_dir(root, k), ignore_errors=True)
     if os.path.normcase(old) != os.path.normcase(movie_path) \
             and os.path.isfile(old):
         os.remove(old)          # the movie in its old container
@@ -1472,6 +1477,7 @@ class MiniMaxH3ChainUpscale:
         low, root = _chain_paths(chain_folder, output_folder)
         kind, found = plan.chain_kind(low)
         n = plan.chain_length(found)
+        plan.migrate_frames(root, n)
         index = int(clip_index)
         if n == 0:
             # an output node runs on every queue, including the run that
@@ -1620,7 +1626,7 @@ class MiniMaxH3ChainUpscale:
         prev_latent = plan.clip_latent(root, index - 1) if index > 1 else None
         previous = plan.stamp(prev_latent) if prev_latent else None
         latent_path = plan.clip_latent(root, index)
-        frames_dir = _frames_dir(root, index)
+        frames_dir = plan.frames_dir(root, index)
         mp4_path = plan.clip_video(root, index, ext)
 
         def report(stage):

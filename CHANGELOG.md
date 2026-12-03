@@ -10,6 +10,11 @@ layout. Each entry below says which of the two it works with.
 
 ## Unreleased
 
+- **Clip frames are hidden from the assets panel.** The decoded PNG
+  cache of H3 Chain Movie and H3 Chain Upscale now lives in `.frames/`
+  instead of `frames/`, which ComfyUI's asset scanner skips. Existing
+  folders are renamed in place, so kept frames are reused instead of
+  decoded again.
 - **Empty chains wait.** An output node runs on every queue, so H3 Chain
   Movie and H3 Chain Upscale now do nothing while the chain has no clips
   instead of failing the run that makes the first clip, such as after

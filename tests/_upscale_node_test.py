@@ -721,7 +721,7 @@ def main():
 
     # a clip stopped partway shows as partial and resumes when run
     import shutil
-    shutil.rmtree(os.path.join(root, "clip_00003", "frames"))
+    shutil.rmtree(os.path.join(root, "clip_00003", up.plan.FRAMES))
     m = up.plan.read_json(os.path.join(root, "clip_00003", "manifest.json"))
     m["mp4_done"] = False
     up.plan.write_json(os.path.join(root, "clip_00003", "manifest.json"), m)
@@ -1136,7 +1136,7 @@ def main():
     for i in (1, 2):
         run(i, keep_frames=False)
         assert not os.path.isdir(os.path.join(root8, "clip_%05d" % i,
-                                              "frames")), i
+                                              up.plan.FRAMES)), i
     m1 = up.plan.read_json(os.path.join(root8, "clip_00001", "manifest.json"))
     assert m1["cut_at"] == 124 - 22, m1
     st = up.chain_status("h3_context", key())
@@ -1178,7 +1178,7 @@ def main():
     assert len(kinds("decode")) == 2, "decoded again for the slow movie"
     assert kinds("mp4")[-1][4] == "libx264", kinds("mp4")
     assert not any(os.path.isdir(os.path.join(root8, "clip_%05d" % i,
-                                              "frames")) for i in (1, 2))
+                                              up.plan.FRAMES)) for i in (1, 2))
     st = up.chain_status("h3_context", key(crf=23))
     assert st["movie_copy_problem"] == \
         "clips 1 and 2 were made with other Video settings", st

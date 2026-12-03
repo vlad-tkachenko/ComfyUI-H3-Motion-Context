@@ -797,7 +797,7 @@ under `output/`, for example `renders/mall_final`. Leave it empty for
 
 - `clip_00001/clip_00001.mp4` and so on, each clip whole, head and tail
   included (`.mov` for ProRes)
-- `clip_00001/frames/` while frames are kept
+- `clip_00001/.frames/` while frames are kept (hidden from the assets panel)
 - `<folder name>_upscaled.mp4`, the joined movie (`.mov` for ProRes)
 - `temp/h3_preview/`, the player's browser copies. ComfyUI clears its
   temp folder when it starts.
@@ -844,7 +844,7 @@ queue. `upscale` above 1.0 uses the chosen `upscale_model`, up to 4x;
 `output/h3_chain_movie/<chain folder>/`:
 
 - `<folder name>_movie.mp4` (`.mov` for ProRes), the joined movie
-- `clip_00001/frames/` while frames are kept
+- `clip_00001/.frames/` while frames are kept (hidden from the assets panel)
 - `frames.json`, which clips the kept frames belong to
 
 The movie is made by decoding the latents and encoding once. Keeping the

@@ -39,6 +39,10 @@ FADE_MS = 20.0
 
 SLOT = re.compile(r"_(\d{5})\.safetensors$")
 CLIP_DIR = re.compile(r"^clip_(\d{5})$")
+# the decoded PNGs are an encode cache, so the folder is hidden from
+# ComfyUI's asset scanner, which skips names starting with a dot
+FRAMES = ".frames"
+LEGACY_FRAMES = "frames"
 
 SCALES = ("1.5x", "2x", "3x", "4x", "Custom")
 CUSTOM = "Custom"
@@ -120,7 +124,7 @@ def chain_kind(folder):
     return None, {}
 
 
-SKIP_DIRS = ("frames",)
+SKIP_DIRS = (LEGACY_FRAMES, FRAMES)
 LIST_DEPTH = 4
 
 
@@ -156,13 +160,16 @@ def frames_bytes(root):
     if not os.path.isdir(root):
         return 0
     for name in os.listdir(root):
-        frames = os.path.join(root, name, "frames")
-        if not CLIP_DIR.match(name) or not os.path.isdir(frames):
+        if not CLIP_DIR.match(name):
             continue
-        with os.scandir(frames) as entries:
-            for entry in entries:
-                if entry.is_file():
-                    total += entry.stat().st_size
+        for sub in (FRAMES, LEGACY_FRAMES):
+            frames = os.path.join(root, name, sub)
+            if not os.path.isdir(frames):
+                continue
+            with os.scandir(frames) as entries:
+                for entry in entries:
+                    if entry.is_file():
+                        total += entry.stat().st_size
     return total
 
 
@@ -226,6 +233,33 @@ def clip_dir(root, index):
 
 def clip_latent(root, index):
     return os.path.join(clip_dir(root, index), "latent.safetensors")
+
+
+def frames_dir(root, index):
+    """A clip's decoded PNG frames.
+
+    Hidden (a leading dot) so ComfyUI's asset scanner leaves them out:
+    they are an encode cache, not something to browse. A folder decoded
+    under the old visible name is moved over the first time it is asked
+    for, so its frames do not have to be decoded again.
+    """
+    folder = os.path.join(clip_dir(root, index), FRAMES)
+    old = os.path.join(clip_dir(root, index), LEGACY_FRAMES)
+    if not os.path.isdir(folder) and os.path.isdir(old):
+        try:
+            os.rename(old, folder)
+        except OSError:
+            # a file still open in it: keep using the old folder and
+            # try the move again next time
+            return old
+    return folder
+
+
+def migrate_frames(root, n):
+    """Move every clip's frames folder decoded under the old visible
+    name into the hidden one."""
+    for index in range(1, int(n) + 1):
+        frames_dir(root, index)
 
 
 def clip_video(root, index, ext=None):

@@ -255,12 +255,13 @@ def test_chain_kind_list_and_frames():
         assert plan.latent_video_shape(
             os.path.join(low, "clip_00001.safetensors")) == (37, 34, 60)
         up = os.path.join(d, "renders", "pass1")
-        os.makedirs(os.path.join(up, "clip_00001", "frames"))
+        os.makedirs(os.path.join(up, "clip_00001", plan.FRAMES))
         write_header(plan.clip_latent(up, 1),
                      {"video": {"shape": [1, 24, 37, 68, 120]}})
         plan.write_json(os.path.join(up, "clip_00001", "manifest.json"),
                         {"latent_done": True})
-        with open(os.path.join(up, "clip_00001", "frames", "00000000.png"),
+        with open(os.path.join(up, "clip_00001", plan.FRAMES,
+                               "00000000.png"),
                   "wb") as handle:
             handle.write(b"x" * 1000)
         assert plan.chain_kind(low)[0] == "lowres"
@@ -273,6 +274,17 @@ def test_chain_kind_list_and_frames():
         assert plan.list_chains(d, depth=1) == [found[0]], "depth limit"
         assert plan.frames_bytes(up) == 1000
         assert plan.frames_bytes(os.path.join(d, "gone")) == 0
+        # frames decoded under the old visible name move into the hidden
+        # one, keeping the cache and taking the PNGs out of the asset scan
+        legacy = os.path.join(up, "clip_00002", plan.LEGACY_FRAMES)
+        os.makedirs(legacy)
+        with open(os.path.join(legacy, "00000000.png"), "wb") as handle:
+            handle.write(b"y" * 500)
+        hidden = plan.frames_dir(up, 2)
+        assert hidden == os.path.join(up, "clip_00002", plan.FRAMES), hidden
+        assert plan.FRAMES.startswith(".") and os.path.isdir(hidden)
+        assert not os.path.isdir(legacy)
+        assert plan.frames_bytes(up) == 1500
 
 
 def test_recorded_pin():

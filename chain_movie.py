@@ -50,7 +50,6 @@ from .upscale_pass import (
     _chain_paths,
     _chain_record,
     _encode_from,
-    _frames_dir,
     _movie_path,
     join_movie,
 )
@@ -116,7 +115,7 @@ def _drop_changed_frames(root, latents, upscale_key=None):
         # the changed clip, and the one whose lead-in used it
         for affected in (index, index + 1):
             if affected <= len(latents):
-                shutil.rmtree(_frames_dir(root, affected), ignore_errors=True)
+                shutil.rmtree(plan.frames_dir(root, affected), ignore_errors=True)
 
 
 def _check_root(root):
@@ -175,6 +174,7 @@ def movie_status(chain_folder, output_folder=""):
     _check_root(root)
     kind, found = plan.chain_kind(low)
     n = plan.chain_length(found)
+    plan.migrate_frames(root, n)
     pin, pin_problem = plan.chain_pin(kind, found, n)
     drop, drop_problem = plan.chain_drop(found, n)
     out_rel = os.path.relpath(root, folder_paths.get_output_directory()
@@ -339,6 +339,7 @@ class MiniMaxH3ChainMovie:
             return {"ui": {"text": ["No clips in the chain yet; "
                                     "nothing to join."]}}
         _check_root(root)
+        plan.migrate_frames(root, n)
 
         # the pin and the Geiru drop recorded in the chain win; the node's
         # settings are the fallback for chains saved without them
