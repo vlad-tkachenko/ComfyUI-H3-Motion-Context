@@ -1431,11 +1431,14 @@ class MiniMaxH3ChainUpscale:
         n = plan.chain_length(found)
         index = int(clip_index)
         if n == 0:
-            raise FileNotFoundError(
-                "%s: no clips in %s. A low-res chain holds "
-                "*_00001.safetensors and on; an upscale folder holds "
-                "clip_00001/latent.safetensors and on, counted once each "
-                "clip's upscale is finished." % (PREFIX, low))
+            # an output node runs on every queue, including the run that
+            # makes the first clip of a fresh chain, so wait for clips
+            # instead of failing the prompt
+            _LOG.info("%s: no clips in %s yet; nothing to upscale",
+                      PREFIX, low)
+            return {"ui": {"text": ["No clips in the chain yet; "
+                                    "nothing to upscale."]},
+                    "result": ("", None)}
         if index > n:
             raise ValueError(
                 "%s: the chain in %s has clips 1 to %d, no clip %d."

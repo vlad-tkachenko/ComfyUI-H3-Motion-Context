@@ -10,6 +10,10 @@ layout. Each entry below says which of the two it works with.
 
 ## Unreleased
 
+- **Empty chains wait.** An output node runs on every queue, so H3 Chain
+  Movie and H3 Chain Upscale now do nothing while the chain has no clips
+  instead of failing the run that makes the first clip, such as after
+  **Clear latents**.
 - **H3 Motion Clip and H3 Motion Iterator.** One Clip node per shot, each
   with a prompt, a duration and dynamic picture, audio and video inputs.
   Five guardrail switches (Anatomy, Text, Physics, Consistency, Camera)
@@ -20,9 +24,13 @@ layout. Each entry below says which of the two it works with.
   time as the previous output in that group is linked. A run stops if a
   Clip has more inputs in any group than the Iterator has connected for
   it. The Iterator's `clips` output is the number of connected clip
-  inputs; H3
+  inputs, and its `duration` output is the selected shot's planned length;
+  H3
   Motion Context Chain's `segments` field is now `clips` and follows that
-  output when wired.
+  output when wired. Its node height is derived from the outputs it is
+  showing, so loading, pasting or duplicating it no longer shrinks it a
+  little more each time, and disconnecting a clip no longer expands it to
+  the full output list.
 - **H3 Chain Movie (experimental).** Joins a finished chain's own latents
   into one movie at the chain's resolution, with the same picture and
   sound cuts as Chain Upscale's movie. No upscaler, model or refine, so

@@ -312,9 +312,13 @@ class MiniMaxH3ChainMovie:
         kind, found = plan.chain_kind(low)
         n = plan.chain_length(found)
         if n == 0:
-            raise FileNotFoundError(
-                "%s: no clips in %s. A chain folder holds "
-                "*_00001.safetensors and on." % (PREFIX, low))
+            # an output node runs on every queue, including the run that
+            # makes the first clip of a fresh chain, so wait for clips
+            # instead of failing the prompt
+            _LOG.info("%s: no clips in %s yet; nothing to join",
+                      PREFIX, low)
+            return {"ui": {"text": ["No clips in the chain yet; "
+                                    "nothing to join."]}}
         _check_root(root)
 
         # the pin and the Geiru drop recorded in the chain win; the node's

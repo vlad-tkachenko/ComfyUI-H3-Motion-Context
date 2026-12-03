@@ -967,9 +967,10 @@ Anatomy, Text, Physics, Consistency and Camera. Each enabled switch
 appends its guardrail paragraph below the shot prompt, so it travels
 through the Iterator with that shot.
 
-The Iterator also outputs `clips`, the number of connected Clip nodes.
-Wire it into H3 Motion Context Chain's `clips` field to make the chain run
-the whole shot list.
+The Iterator also outputs `clips`, the number of connected Clip nodes, and
+`duration`, the selected shot's planned length in seconds. Wire `clips`
+into H3 Motion Context Chain's `clips` field to make the chain run the
+whole shot list.
 
 ## Why the audio needed work
 

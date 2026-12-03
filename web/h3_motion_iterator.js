@@ -171,15 +171,20 @@ function syncIteratorOutputs(node) {
       }
     }
 
-    const previous = node._h3miHidden;
-    const changed = !sameHidden(previous, hidden);
-    const delta = hidden.size - (previous?.size || 0);
+    const changed = !sameHidden(node._h3miHidden, hidden);
     node._h3miHidden = hidden;
     applyOutputVisibility(node, hidden);
-    if (delta !== 0) {
+    // Size from the full content height every time. A delta against the
+    // previous hidden set shrinks a node whose saved size is already the
+    // collapsed size (reload, paste, duplicate), collapsing it further on
+    // each pass.
+    const full = node.computeSize?.()?.[1] || 0;
+    if (full > 0) {
       const height = Math.max(
-        120, node.size[1] - delta * MEDIA_ROW_HEIGHT);
-      node.setSize([node.size[0], height]);
+        120, full - hidden.size * MEDIA_ROW_HEIGHT);
+      if (Math.abs(height - node.size[1]) > 0.5) {
+        node.setSize([node.size[0], height]);
+      }
     }
     if (changed) {
       requestAnimationFrame(() => {
@@ -229,7 +234,15 @@ app.registerExtension({
     const onConnectionsChange = nodeType.prototype.onConnectionsChange;
     nodeType.prototype.onConnectionsChange = function (type) {
       const r = onConnectionsChange?.apply(this, arguments);
-      if (type === 2) syncIteratorOutputs(this);
+      if (graphConfiguring()) return r;
+      syncIteratorOutputs(this);
+      // Clip inputs matter too. The autogrow handler that follows this one
+      // resizes the node to the full output height, and its disconnect path
+      // runs on the next frame, so resize again after it.
+      if (type === 1) {
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => syncIteratorOutputs(this)));
+      }
       return r;
     };
 

@@ -245,6 +245,10 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
                 *_media_outputs(io.Image, "image", "picture", MAX_IMAGES),
                 *_media_outputs(io.Audio, "audio", "audio", MAX_AUDIO),
                 *_media_outputs(io.Image, "video", "video", MAX_VIDEO),
+                io.Float.Output(
+                    display_name="duration",
+                    tooltip="This shot's planned length in seconds, from its "
+                            "H3 Motion Clip."),
             ],
         )
 
@@ -302,7 +306,8 @@ class MiniMaxH3MotionIterator(io.ComfyNode):
             _shared_prompt(shared_prompt, shot["prompt"]), len(entries),
             *(images.get("image_%d" % i) for i in range(MAX_IMAGES)),
             *(audios.get("audio_%d" % i) for i in range(MAX_AUDIO)),
-            *(videos.get("video_%d" % i) for i in range(MAX_VIDEO)))
+            *(videos.get("video_%d" % i) for i in range(MAX_VIDEO)),
+            float(shot.get("duration") or 0.0))
 
 
 NODE_CLASS_MAPPINGS = {

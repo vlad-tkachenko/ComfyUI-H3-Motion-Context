@@ -368,6 +368,17 @@ def chain_movie_test(outdir):
                 encoder_speed="slow", audio_kbps="320",
                 keep_frames=True, gpu_encode=False, audio_vae="avae")
 
+    empty = tempfile.mkdtemp()
+    os.makedirs(os.path.join(empty, "h3_context"))
+    sys.modules["folder_paths"].get_output_directory = lambda: empty
+    out = node.run(**base)
+    assert out["ui"]["text"] == ["No clips in the chain yet; "
+                                 "nothing to join."], out
+    assert not os.path.exists(os.path.join(empty, "h3_chain_movie")), \
+        "an empty chain must not create the movie folder"
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir
+    print("chain movie: an empty chain waits for clips")
+
     CALLS.clear()
     out = node.run(**base)
     root = os.path.join(outdir, "h3_chain_movie", "h3_context")
@@ -498,6 +509,18 @@ def main():
     def movie(**kw):
         # the panel's Create movie button
         return run(1, make_movie=True, **kw)
+
+    empty = tempfile.mkdtemp()
+    os.makedirs(os.path.join(empty, "h3_context"))
+    sys.modules["folder_paths"].get_output_directory = lambda: empty
+    out = run(1)
+    assert out["result"] == ("", None), out
+    assert out["ui"]["text"] == ["No clips in the chain yet; "
+                                 "nothing to upscale."], out
+    assert not os.path.exists(os.path.join(empty, "h3_chain_upscale")), \
+        "an empty chain must not create the upscale folder"
+    sys.modules["folder_paths"].get_output_directory = lambda: outdir
+    print("chain upscale: an empty chain waits for clips")
 
     # whole chain, in order: clips never join by themselves
     for i in (1, 2, 3):
